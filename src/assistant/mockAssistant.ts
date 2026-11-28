@@ -1,0 +1,302 @@
+import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
+import type { DriverFilters, OrderSnapshot } from '../types/ws';
+
+function formatPriceRub(price: number | null): string {
+  return price != null ? `${price} ₽` : 'цена не указана';
+}
+
+function formatShortOrderLine(order: OrderSnapshot, pickupM: number): string {
+  const toPart = order.to_zone != null ? `зона ${order.to_zone}` : 'маршрут';
+  const pickupKm = (pickupM / 1000).toFixed(1);
+  const pricePart = order.passenger_price != null ? `${order.passenger_price} руб` : '';
+  return `${toPart}, подача ${pickupKm} км, ${pricePart}`.trim();
+}
+
+export class MockAssistant implements AssistantPlugin {
+  readonly name = 'MockAssistant (локальный демо-помощник)';
+
+  private filters: DriverFilters = {
+    min_price: null,
+    max_pickup_m: null,
+    excluded_zones: [],
+  };
+
+  private passengerInCar = false;
+  private announcedOrderIds = new Set<number>();
+  private lastOrdersById = new Map<number, OrderSnapshot>();
+  private activeNotificationId: number | null = null;
+  private lastAnnouncedId: number | null = null;
+
+  reset(): void {
+    this.announcedOrderIds.clear();
+    this.lastOrdersById.clear();
+    this.activeNotificationId = null;
+    this.lastAnnouncedId = null;
+  }
+
+  onEvent(event: AssistantBusEvent, api: AssistantApi): void {
+    switch (event.type) {
+      case 'shift_start': {
+        this.reset();
+        this.filters = { ...event.filters, excluded_zones: [...event.filters.excluded_zones] };
+        this.passengerInCar = event.passenger_in_car;
+        api.say({
+          action: 'info',
+          text: 'Смена началась, я на связи',
+          speak: !this.passengerInCar,
+          ts: event.ts,
+        });
+        break;
+      }
+
+      case 'driver_state_changed': {
+        this.filters = { ...event.filters, excluded_zones: [...event.filters.excluded_zones] };
+        this.passengerInCar = event.passenger_in_car;
+        break;
+      }
+
+      case 'feed_update': {
+        this.handleFeedUpdate(event, api);
+        break;
+      }
+
+      case 'notification': {
+        this.activeNotificationId = event.order_id;
+        const orderSnapshot: OrderSnapshot = event.order ?? {
+          order_id: event.order_id,
+          pickup_m: event.pickup_m,
+          from_zone: event.driver_zone,
+          to_zone: null,
+          trip_distance_m: null,
+          trip_duration_s: null,
+          passenger_price: event.price,
+          recommended_price: null,
+          created_ts: null,
+        };
+        this.lastOrdersById.set(event.order_id, orderSnapshot);
+
+        const skipReason = this.checkFilterReason(orderSnapshot, event.price, event.pickup_m);
+        if (skipReason) {
+          api.markSkipped([{ order_id: event.order_id, reason: skipReason }], event.ts);
+          return;
+        }
+
+        const suggestedBid =
+          orderSnapshot.recommended_price && orderSnapshot.recommended_price > event.price
+            ? orderSnapshot.recommended_price
+            : event.price;
+
+        this.announcedOrderIds.add(event.order_id);
+        this.lastAnnouncedId = event.order_id;
+        api.say({
+          action: 'recommend',
+          order_id: event.order_id,
+          bid: suggestedBid,
+          text: `Уведомление: ${formatShortOrderLine(orderSnapshot, event.pickup_m)}, бери`,
+          speak: !this.passengerInCar,
+          ts: event.ts,
+        });
+        break;
+      }
+
+      case 'notification_expired': {
+        if (this.activeNotificationId === event.order_id) {
+          this.activeNotificationId = null;
+        }
+        break;
+      }
+
+      case 'driver_utterance': {
+        this.handleDriverCommand(event.text, event.ts, api, event.active_notification_order_id);
+        break;
+      }
+
+      case 'order_added':
+      case 'order_removed':
+        break;
+    }
+  }
+
+  private handleFeedUpdate(
+    event: Extract<AssistantBusEvent, { type: 'feed_update' }>,
+    api: AssistantApi
+  ): void {
+    const skipped: Array<{ order_id: number; reason: string }> = [];
+    let bestCandidate: OrderSnapshot | null = null;
+    let bestScore = -Infinity;
+
+    for (const order of event.orders) {
+      this.lastOrdersById.set(order.order_id, order);
+      const reason = this.checkFilterReason(order, order.passenger_price, order.pickup_m);
+      if (reason) {
+        skipped.push({ order_id: order.order_id, reason });
+        continue;
+      }
+      if (!this.announcedOrderIds.has(order.order_id)) {
+        const price = order.passenger_price ?? 0;
+        const distKm = Math.max(1, ((order.trip_distance_m ?? 3000) + order.pickup_m) / 1000);
+        const score = price / distKm;
+        if (score > bestScore) {
+          bestScore = score;
+          bestCandidate = order;
+        }
+      }
+    }
+
+    if (skipped.length > 0) {
+      api.markSkipped(skipped, event.ts);
+    }
+
+    if (bestCandidate) {
+      this.announcedOrderIds.add(bestCandidate.order_id);
+      this.lastAnnouncedId = bestCandidate.order_id;
+      const isStrong = bestScore >= 35;
+      api.say({
+        action: isStrong ? 'recommend' : 'announce',
+        order_id: bestCandidate.order_id,
+        bid: bestCandidate.passenger_price,
+        text: `${formatShortOrderLine(bestCandidate, bestCandidate.pickup_m)}${
+          isStrong ? ', выгодно' : ''
+        }`,
+        speak: !this.passengerInCar,
+        ts: event.ts,
+      });
+    }
+  }
+
+  private checkFilterReason(
+    order: OrderSnapshot,
+    price: number | null,
+    pickupM: number
+  ): string | null {
+    if (this.filters.min_price != null && price != null && price < this.filters.min_price) {
+      return `Цена ${formatPriceRub(price)} ниже порога ${this.filters.min_price} ₽`;
+    }
+    if (this.filters.max_pickup_m != null && pickupM > this.filters.max_pickup_m) {
+      return `Подача ${(pickupM / 1000).toFixed(1)} км > ${(
+        this.filters.max_pickup_m / 1000
+      ).toFixed(1)} км`;
+    }
+    if (order.to_zone != null && this.filters.excluded_zones.includes(order.to_zone)) {
+      return `Зона назначения ${order.to_zone} исключена`;
+    }
+    return null;
+  }
+
+  private handleDriverCommand(
+    rawText: string,
+    ts: string,
+    api: AssistantApi,
+    activeNotifId: number | null
+  ): void {
+    const text = rawText.trim().toLowerCase();
+    const targetOrderId = activeNotifId ?? this.activeNotificationId ?? this.lastAnnouncedId;
+
+    const bidMatch = text.match(/(?:ставь|ставка|предложи)\s+(\d+)/);
+    if (bidMatch) {
+      const bid = Number(bidMatch[1]);
+      if (targetOrderId != null) {
+        api.syncState({ driver_decision: { order_id: targetOrderId, decision: 'bid', bid } });
+      }
+      api.say({
+        action: 'info',
+        order_id: targetOrderId,
+        bid,
+        text: `Ставлю ${bid} рублей`,
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    if (/(?:бери|беру|принимай|принять|давай)/.test(text)) {
+      const order = targetOrderId != null ? this.lastOrdersById.get(targetOrderId) : undefined;
+      const bid = order?.passenger_price ?? null;
+      if (targetOrderId != null) {
+        api.syncState({ driver_decision: { order_id: targetOrderId, decision: 'accept', bid } });
+      }
+      api.say({
+        action: 'info',
+        order_id: targetOrderId,
+        bid,
+        text: targetOrderId ? `Беру заказ ${targetOrderId}` : 'Заказ принят',
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    if (/(?:пропусти|пропуск|скип|не надо|нет)/.test(text)) {
+      if (targetOrderId != null) {
+        api.syncState({ driver_decision: { order_id: targetOrderId, decision: 'skip', bid: null } });
+        api.markSkipped([{ order_id: targetOrderId, reason: 'Пропущено водителем' }], ts);
+      }
+      api.say({
+        action: 'info',
+        order_id: targetOrderId,
+        text: 'Пропускаю',
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    const minPriceMatch = text.match(/(?:от|минимум)\s+(\d+)\s*(?:р|руб)?/);
+    if (minPriceMatch) {
+      const minPrice = Number(minPriceMatch[1]);
+      this.filters = { ...this.filters, min_price: minPrice };
+      api.syncState({ filters: this.filters });
+      api.say({
+        action: 'info',
+        text: `Фильтр от ${minPrice} рублей`,
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    const maxDistMatch = text.match(/(?:до|дальше)\s+(\d+(?:[.,]\d+)?)\s*(?:км|м)?/);
+    if (maxDistMatch) {
+      const rawNum = Number(maxDistMatch[1].replace(',', '.'));
+      const meters = text.includes('м') && !text.includes('км') ? rawNum : Math.round(rawNum * 1000);
+      this.filters = { ...this.filters, max_pickup_m: meters };
+      api.syncState({ filters: this.filters });
+      api.say({
+        action: 'info',
+        text: `Подача до ${(meters / 1000).toFixed(1)} км`,
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    if (/(?:сброс|сбрось|покажи все|очисти)/.test(text)) {
+      this.filters = { min_price: null, max_pickup_m: null, excluded_zones: [] };
+      api.syncState({ filters: this.filters });
+      api.say({
+        action: 'info',
+        text: 'Фильтры сброшены',
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    if (/(?:заработал|сколько|итог)/.test(text)) {
+      api.say({
+        action: 'info',
+        text: 'Считаю текущие заказы смены',
+        speak: !this.passengerInCar,
+        ts,
+      });
+      return;
+    }
+
+    api.say({
+      action: 'info',
+      text: 'Команда принята',
+      speak: !this.passengerInCar,
+      ts,
+    });
+  }
+}
