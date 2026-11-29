@@ -1,0 +1,121 @@
+import { Minus, Plus } from 'lucide-react';
+import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
+import type { OrderSnapshot } from '../types/ws';
+
+interface OrderDetailModalProps {
+  order: OrderSnapshot;
+  onAccept: (price: number | null) => void;
+  onBid: (bid: number) => void;
+  onSkip: () => void;
+  onClose: () => void;
+}
+
+export function OrderDetailModal({
+  order,
+  onAccept,
+  onBid,
+  onSkip,
+  onClose,
+}: OrderDetailModalProps) {
+  const basePrice = order.passenger_price ?? order.recommended_price ?? 300;
+  const higherBid = basePrice + 50;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="zakaz-sheet"
+        role="dialog"
+        aria-label={`Заказ #${order.order_id}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="zakaz-map-preview">
+          <div className="zakaz-map-grid" />
+          <div className="zakaz-map-title">Заказ #{order.order_id}</div>
+
+          <div className="zakaz-route-bubbles">
+            <div className="route-bubble-blue">
+              Подача
+              <br />
+              {formatDistanceMeters(order.pickup_m)}
+            </div>
+
+            <div className="route-bubble-green">
+              {formatDurationSeconds(order.trip_duration_s)}
+              <br />
+              {formatDistanceMeters(order.trip_distance_m)}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="icon-btn" style={{ background: 'rgba(52,57,64,0.85)', borderRadius: '50%' }}>
+                <Plus size={16} />
+              </span>
+              <span className="icon-btn" style={{ background: 'rgba(52,57,64,0.85)', borderRadius: '50%' }}>
+                <Minus size={16} />
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="zakaz-body">
+          <div className="zakaz-point-row">
+            <span className="point-dot a">A</span>
+            <strong>Зона {order.from_zone ?? '?'} (подача {formatDistanceMeters(order.pickup_m)})</strong>
+          </div>
+
+          <div className="zakaz-point-row">
+            <span className="point-dot b">B</span>
+            <span>Зона {order.to_zone ?? '?'}</span>
+          </div>
+
+          <div className="feed-price-line" style={{ marginTop: 4 }}>
+            <span className="feed-price" style={{ fontSize: 22 }}>
+              {order.passenger_price != null ? `${order.passenger_price} ₽` : '— ₽'}
+            </span>
+            {order.recommended_price != null && (
+              <span className="ribbon-tag">рек. {order.recommended_price} ₽</span>
+            )}
+            <span className="ribbon-tag blue">{formatDistanceMeters(order.trip_distance_m)}</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary zakaz-btn-big"
+            onClick={() => {
+              onAccept(order.passenger_price);
+              onClose();
+            }}
+          >
+            Принять за {basePrice} ₽
+          </button>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                onBid(higherBid);
+                onClose();
+              }}
+            >
+              Ставить {higherBid} ₽
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                onSkip();
+                onClose();
+              }}
+            >
+              Пропустить
+            </button>
+          </div>
+
+          <button type="button" className="btn btn-secondary-dark zakaz-btn-big" onClick={onClose}>
+            Закрыть
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

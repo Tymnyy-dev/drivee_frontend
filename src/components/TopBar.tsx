@@ -2,24 +2,26 @@ import { useRef, useState } from 'react';
 import {
   Download,
   FolderOpen,
+  Menu,
   Pause,
   Play,
   RotateCcw,
-  Settings2,
+  Settings,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { AssistantMode } from '../hooks/useShiftSimulator';
 import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
+import { formatVirtualTs } from '../core/time';
+import type { AssistantMode } from '../hooks/useShiftSimulator';
 import type { LoadedShiftDataset } from '../types/dataset';
 import type { PlaybackSpeed } from '../types/simulator';
-import { formatVirtualTs } from '../core/time';
 
 const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10];
 
 interface TopBarProps {
   dataset: LoadedShiftDataset;
   isPlaying: boolean;
+  passengerInCar: boolean;
   speed: PlaybackSpeed;
   currentMs: number;
   startMs: number;
@@ -32,6 +34,7 @@ interface TopBarProps {
   logCount: number;
   onPlay: () => void;
   onPause: () => void;
+  onTogglePassenger: () => void;
   onSetSpeed: (speed: PlaybackSpeed) => void;
   onSeek: (ms: number) => void;
   onSetTtl: (ttl: number) => void;
@@ -46,6 +49,7 @@ interface TopBarProps {
 export function TopBar({
   dataset,
   isPlaying,
+  passengerInCar,
   speed,
   currentMs,
   startMs,
@@ -58,6 +62,7 @@ export function TopBar({
   logCount,
   onPlay,
   onPause,
+  onTogglePassenger,
   onSetSpeed,
   onSeek,
   onSetTtl,
@@ -69,41 +74,72 @@ export function TopBar({
   onLoadFiles,
 }: TopBarProps) {
   const [showSettings, setShowSettings] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastFilesRef = useRef<File[] | null>(null);
 
   const virtualTsText = formatVirtualTs(currentMs);
   const timeOnly = virtualTsText.slice(11);
+  const isOnline = !passengerInCar;
 
   return (
     <>
-      <header className="topbar">
-        <div className="brand-group">
-          <span className="brand-badge">Drivee</span>
-          <div className="shift-meta hide-mobile">
-            Смена #{dataset.selectedShift.shift_id} · Водитель #{dataset.selectedShift.driver_id}
-            {dataset.isFinalLike ? ' · Финальный формат' : ''}
-          </div>
-        </div>
+      <header className="drivee-header">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Меню смены"
+          onClick={() => {
+            setShowMenu((v) => !v);
+            setShowSettings(false);
+          }}
+        >
+          <Menu size={24} />
+        </button>
 
-        <div className="clock-controls">
+        <button
+          type="button"
+          className={`status-switch-frame ${isOnline ? 'online' : ''}`}
+          onClick={onTogglePassenger}
+          title="Переключить статус: На линии / Занят (пассажир в салоне)"
+        >
+          <span className="status-switch-knob">{isOnline ? 'Свободен' : 'Занят'}</span>
+          {!isOnline && <span className="status-switch-hint right">На линию</span>}
+          {isOnline && <span className="status-switch-hint left">Пассажир</span>}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Настройки симулятора и WebSocket"
+          onClick={() => {
+            setShowSettings((v) => !v);
+            setShowMenu(false);
+          }}
+        >
+          <Settings size={22} />
+        </button>
+      </header>
+
+      <div className="sim-strip">
+        <div className="sim-clock-group">
           <div className="virtual-clock" title={virtualTsText}>
             {timeOnly}
           </div>
 
           {isPlaying ? (
-            <button type="button" className="btn btn-primary" onClick={onPause}>
-              <Pause size={15} />
+            <button type="button" className="btn btn-primary btn-chip" onClick={onPause}>
+              <Pause size={14} />
               Пауза
             </button>
           ) : (
-            <button type="button" className="btn btn-primary" onClick={onPlay}>
-              <Play size={15} />
+            <button type="button" className="btn btn-primary btn-chip" onClick={onPlay}>
+              <Play size={14} />
               Пуск
             </button>
           )}
 
-          <div className="speed-group" role="group" aria-label="Скорость">
+          <div style={{ display: 'flex', gap: 4 }}>
             {SPEEDS.map((s) => (
               <button
                 key={s}
@@ -122,58 +158,40 @@ export function TopBar({
             title="В начало смены"
             onClick={() => onSeek(startMs)}
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={13} />
           </button>
         </div>
 
-        <div className="clock-controls">
-          <button
-            type="button"
-            className="btn btn-chip"
-            onClick={() => setShowSettings((v) => !v)}
-            title="Настройки WebSocket и таймера"
-          >
-            <Settings2 size={14} />
-            <span className="hide-mobile">
-              {assistantMode === 'ws' ? `WS (${wsStatus})` : 'Mock ИИ'}
-            </span>
-          </button>
-
+        <div className="sim-clock-group">
           <button
             type="button"
             className="btn btn-chip"
             onClick={() => fileInputRef.current?.click()}
-            title="Открыть другие CSV"
+            title="Загрузить CSV смены"
           >
-            <FolderOpen size={14} />
+            <FolderOpen size={13} />
             <span className="hide-mobile">CSV</span>
           </button>
-
-          <button
-            type="button"
-            className="btn btn-primary btn-chip"
-            onClick={onExportLog}
-            title="Скачать log.csv"
-          >
-            <Download size={14} />
+          <button type="button" className="btn btn-primary btn-chip" onClick={onExportLog}>
+            <Download size={13} />
             log.csv ({logCount})
           </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".csv,text/csv"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                lastFilesRef.current = Array.from(e.target.files);
-                void onLoadFiles(e.target.files);
-              }
-            }}
-          />
         </div>
-      </header>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".csv,text/csv"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              lastFilesRef.current = Array.from(e.target.files);
+              void onLoadFiles(e.target.files);
+            }
+          }}
+        />
+      </div>
 
       <div className="seek-bar">
         <span>{formatVirtualTs(startMs).slice(11)}</span>
@@ -189,10 +207,33 @@ export function TopBar({
         <span>{formatVirtualTs(endMs).slice(11)}</span>
       </div>
 
+      {showMenu && (
+        <div className="settings-strip">
+          <span className="badge badge-blue">
+            Смена #{dataset.selectedShift.shift_id} · Водитель #{dataset.selectedShift.driver_id}
+          </span>
+          <span className="badge">
+            {dataset.isFinalLike ? 'Финальный формат' : 'Полный формат (4.7 защищено)'}
+          </span>
+          <button
+            type="button"
+            className="btn btn-chip"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <FolderOpen size={13} />
+            Загрузить другую смену
+          </button>
+          <button type="button" className="btn btn-primary btn-chip" onClick={onExportLog}>
+            <Download size={13} />
+            Скачать log.csv ({logCount})
+          </button>
+        </div>
+      )}
+
       {showSettings && (
         <div className="settings-strip">
           <label className="settings-field">
-            <span>Жизнь уведомления (сек):</span>
+            <span>Уведомление (сек):</span>
             <input
               className="input-sm"
               type="number"
@@ -211,8 +252,8 @@ export function TopBar({
               value={assistantMode}
               onChange={(e) => onSetAssistantMode(e.target.value as AssistantMode)}
             >
-              <option value="mock">Mock (локально в браузере)</option>
-              <option value="ws">WebSocket Backend (Node + Vosk + Piper)</option>
+              <option value="mock">Mock (локально)</option>
+              <option value="ws">WebSocket (Node + Vosk + Piper)</option>
             </select>
           </label>
 
@@ -224,17 +265,17 @@ export function TopBar({
                 value={wsUrl}
                 onChange={(e) => onSetWsUrl(e.target.value)}
                 placeholder="ws://localhost:8080/ws/shift"
-                style={{ width: 240 }}
+                style={{ width: 220 }}
               />
               {wsStatus === 'connected' ? (
                 <button type="button" className="btn btn-danger btn-chip" onClick={onDisconnectWs}>
-                  <WifiOff size={14} />
+                  <WifiOff size={13} />
                   Отключить
                 </button>
               ) : (
                 <button type="button" className="btn btn-primary btn-chip" onClick={onConnectWs}>
-                  <Wifi size={14} />
-                  Подключить
+                  <Wifi size={13} />
+                  Подключить ({wsStatus})
                 </button>
               )}
               {wsError && <span style={{ color: '#fca5a5', fontSize: 12 }}>{wsError}</span>}

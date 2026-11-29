@@ -22,20 +22,21 @@ export function SmartNotificationOverlay({
 
   return (
     <div className="notif-overlay" role="alertdialog" aria-label="Смарт-уведомление">
-      <div className="order-top">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <BellRing size={18} style={{ color: 'var(--accent)' }} />
-          <strong>Смарт-уведомление · Волна {notification.wave}</strong>
+          <strong>Смарт-заказ #{notification.order_id} · Волна {notification.wave}</strong>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className="badge badge-warn">{secondsLeft} с</span>
           <button
             type="button"
-            className="btn btn-chip"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
             onClick={onDismiss}
             aria-label="Скрыть уведомление"
           >
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
       </div>
@@ -44,37 +45,39 @@ export function SmartNotificationOverlay({
         <div className="notif-progress-fill" style={{ width: `${pct}%` }} />
       </div>
 
-      <div className="order-top">
-        <span className="order-price">{notification.price} ₽</span>
-        <span className="badge badge-blue">
+      <div className="zakaz-route-bubbles">
+        <div className="route-bubble-blue">
           Подача {formatDistanceMeters(notification.pickup_m)}
-        </span>
+        </div>
+        {notification.order && (
+          <div className="route-bubble-green">
+            {formatDurationSeconds(notification.order.trip_duration_s)} ·{' '}
+            {formatDistanceMeters(notification.order.trip_distance_m)}
+          </div>
+        )}
       </div>
 
       {notification.order && (
-        <div className="order-stats">
-          <span>
-            Зоны: {notification.order.from_zone ?? '?'} → {notification.order.to_zone ?? '?'}
-          </span>
-          <span>Маршрут: {formatDistanceMeters(notification.order.trip_distance_m)}</span>
-          <span>{formatDurationSeconds(notification.order.trip_duration_s)}</span>
+        <div className="feed-to">
+          Зона {notification.order.from_zone ?? '?'} → Зона {notification.order.to_zone ?? '?'}
         </div>
       )}
 
-      <div className="notif-actions">
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
         <button
           type="button"
           className="btn btn-primary"
+          style={{ padding: '12px 14px', fontSize: 15 }}
           onClick={() => onAction('бери')}
         >
-          Бери ({notification.price} ₽)
+          Принять за {notification.price} ₽
         </button>
         <button
           type="button"
-          className="btn"
+          className="btn btn-secondary-dark"
           onClick={() => onAction('пропусти')}
         >
-          Пропусти
+          Закрыть
         </button>
       </div>
     </div>

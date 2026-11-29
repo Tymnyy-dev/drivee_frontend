@@ -1,18 +1,25 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { BottomNav, type MobileMainView } from './components/BottomNav';
 import { CsvLoaderView } from './components/CsvLoaderView';
-import { DriverInputBar } from './components/DriverInputBar';
 import { FeedPanel } from './components/FeedPanel';
+import { OrderDetailModal } from './components/OrderDetailModal';
+import { PaymentLogPanel } from './components/PaymentLogPanel';
 import { RightPanel, type RightTab } from './components/RightPanel';
 import { SmartNotificationOverlay } from './components/SmartNotificationOverlay';
 import { TopBar } from './components/TopBar';
 import { useShiftSimulator } from './hooks/useShiftSimulator';
-
-type MobilePane = 'feed' | 'transcript' | 'skipped';
+import type { OrderSnapshot } from './types/ws';
 
 export function App() {
   const sim = useShiftSimulator();
   const [rightTab, setRightTab] = useState<RightTab>('transcript');
-  const [mobilePane, setMobilePane] = useState<MobilePane>('feed');
+  const [mobileView, setMobileView] = useState<MobileMainView>('orders');
+  const [selectedOrder, setSelectedOrder] = useState<OrderSnapshot | null>(null);
+
+  const skippedIds = useMemo(
+    () => new Set(sim.skippedOrders.map((s) => s.order_id)),
+    [sim.skippedOrders]
+  );
 
   if (!sim.dataset || !sim.timeline) {
     return (
@@ -30,6 +37,7 @@ export function App() {
       <TopBar
         dataset={sim.dataset}
         isPlaying={sim.isPlaying}
+        passengerInCar={sim.passengerInCar}
         speed={sim.speed}
         currentMs={sim.currentMs}
         startMs={sim.timeline.startMs}
@@ -42,6 +50,7 @@ export function App() {
         logCount={sim.logEntries.length}
         onPlay={sim.play}
         onPause={sim.pause}
+        onTogglePassenger={() => sim.updateDriverState(sim.filters, !sim.passengerInCar)}
         onSetSpeed={sim.setSpeed}
         onSeek={sim.seekTo}
         onSetTtl={sim.setTtlSeconds}
@@ -65,56 +74,48 @@ export function App() {
         </div>
       )}
 
-      <div className="mobile-tabs">
-        <button
-          type="button"
-          className={`btn btn-chip ${mobilePane === 'feed' ? 'active' : ''}`}
-          onClick={() => setMobilePane('feed')}
-        >
-          Лента ({sim.feedOrders.length})
-        </button>
-        <button
-          type="button"
-          className={`btn btn-chip ${mobilePane === 'transcript' ? 'active' : ''}`}
-          onClick={() => {
-            setMobilePane('transcript');
-            setRightTab('transcript');
-          }}
-        >
-          Диалог ({sim.transcript.length})
-        </button>
-        <button
-          type="button"
-          className={`btn btn-chip ${mobilePane === 'skipped' ? 'active' : ''}`}
-          onClick={() => {
-            setMobilePane('skipped');
-            setRightTab('skipped');
-          }}
-        >
-          Пропущено ({sim.skippedOrders.length})
-        </button>
-      </div>
-
       <main className="workspace-grid">
-        <FeedPanel
-          driverZone={sim.driverZone}
-          radiusM={sim.radiusM}
-          orders={sim.feedOrders}
-          decisionsByOrder={sim.decisionsByOrder}
-          mobileHidden={mobilePane !== 'feed'}
-        />
+        {mobileView === 'payment' ? (
+          <PaymentLogPanel
+            dataset={sim.dataset}
+            decisionsByOrder={sim.decisionsByOrder}
+            logCount={sim.logEntries.length}
+            onExportLog={sim.exportLogCsv}
+            mobileHidden={false}
+          />
+        ) : (
+          <FeedPanel
+            driverZone={sim.driverZone}
+            radiusM={sim.radiusM}
+            orders={sim.feedOrders}
+            decisionsByOrder={sim.decisionsByOrder}
+            skippedIds={skippedIds}
+            filters={sim.filters}
+            onSelectOrder={setSelectedOrder}
+            mobileHidden={mobileView !== 'orders'}
+          />
+        )}
 
         <RightPanel
           activeTab={rightTab}
-          onChangeTab={(tab) => {
-            setRightTab(tab);
-            setMobilePane(tab);
-          }}
+          onChangeTab={setRightTab}
           transcript={sim.transcript}
           skippedOrders={sim.skippedOrders}
           filters={sim.filters}
           onUpdateFilters={(next) => sim.updateDriverState(next, sim.passengerInCar)}
-          mobileHidden={mobilePane === 'feed'}
+          isListening={sim.isListening}
+          interimSpeech={sim.interimSpeech}
+          voiceError={sim.voiceError}
+          passengerInCar={sim.passengerInCar}
+          soundEnabled={sim.soundEnabled}
+          processLocally={sim.processLocally}
+          assistantMode={sim.assistantMode}
+          onToggleMic={() => void sim.toggleMicrophone()}
+          onSendText={(txt) => sim.sendDriverText(txt)}
+          onTogglePassenger={() => sim.updateDriverState(sim.filters, !sim.passengerInCar)}
+          onToggleSound={() => sim.setSoundEnabled((s) => !s)}
+          onToggleProcessLocally={() => sim.setProcessLocally((p) => !p)}
+          mobileHidden={mobileView !== 'ai'}
         />
       </main>
 
@@ -127,19 +128,22 @@ export function App() {
         />
       )}
 
-      <DriverInputBar
+      {selectedOrder && (
+        <OrderDetailModal
+          order={selectedOrder}
+          onAccept={() => sim.sendDriverText('бери')}
+          onBid={(bid) => sim.sendDriverText(`ставь ${bid}`)}
+          onSkip={() => sim.sendDriverText('пропусти')}
+          onClose={() => setSelectedOrder(null)}
+        />
+      )}
+
+      <BottomNav
+        activeView={mobileView}
         isListening={sim.isListening}
-        interimSpeech={sim.interimSpeech}
-        voiceError={sim.voiceError}
-        passengerInCar={sim.passengerInCar}
-        soundEnabled={sim.soundEnabled}
-        processLocally={sim.processLocally}
-        assistantMode={sim.assistantMode}
-        onToggleMic={() => void sim.toggleMicrophone()}
-        onSendText={(txt) => sim.sendDriverText(txt)}
-        onTogglePassenger={() => sim.updateDriverState(sim.filters, !sim.passengerInCar)}
-        onToggleSound={() => sim.setSoundEnabled((s) => !s)}
-        onToggleProcessLocally={() => sim.setProcessLocally((p) => !p)}
+        ordersCount={sim.feedOrders.length}
+        skippedCount={sim.skippedOrders.length}
+        onSelectView={setMobileView}
       />
     </div>
   );

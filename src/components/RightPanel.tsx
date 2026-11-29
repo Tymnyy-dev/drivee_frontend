@@ -1,7 +1,8 @@
-import { EyeOff, MessageSquare, RotateCcw } from 'lucide-react';
+import { EyeOff, MessageSquare, RotateCcw, Sparkles } from 'lucide-react';
 import { formatDistanceMeters } from '../core/time';
 import type { SkippedOrderItem, TranscriptItem } from '../types/simulator';
 import type { DriverFilters } from '../types/ws';
+import { DriverInputBar } from './DriverInputBar';
 
 export type RightTab = 'transcript' | 'skipped';
 
@@ -12,6 +13,18 @@ interface RightPanelProps {
   skippedOrders: SkippedOrderItem[];
   filters: DriverFilters;
   onUpdateFilters: (next: DriverFilters) => void;
+  isListening: boolean;
+  interimSpeech: string;
+  voiceError: string | null;
+  passengerInCar: boolean;
+  soundEnabled: boolean;
+  processLocally: boolean;
+  assistantMode: 'mock' | 'ws';
+  onToggleMic: () => void;
+  onSendText: (text: string) => void;
+  onTogglePassenger: () => void;
+  onToggleSound: () => void;
+  onToggleProcessLocally: () => void;
   mobileHidden: boolean;
 }
 
@@ -22,6 +35,18 @@ export function RightPanel({
   skippedOrders,
   filters,
   onUpdateFilters,
+  isListening,
+  interimSpeech,
+  voiceError,
+  passengerInCar,
+  soundEnabled,
+  processLocally,
+  assistantMode,
+  onToggleMic,
+  onSendText,
+  onTogglePassenger,
+  onToggleSound,
+  onToggleProcessLocally,
   mobileHidden,
 }: RightPanelProps) {
   const hasFilters =
@@ -30,9 +55,14 @@ export function RightPanel({
     filters.excluded_zones.length > 0;
 
   return (
-    <section className={`panel ${mobileHidden ? 'mobile-hidden' : ''}`}>
+    <section className={`panel panel-right ${mobileHidden ? 'mobile-hidden' : ''}`}>
       <div className="panel-header">
-        <div className="tab-row">
+        <div className="panel-title">
+          <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+          Режим ИИ-помощника
+        </div>
+
+        <div style={{ display: 'flex', gap: 6 }}>
           <button
             type="button"
             className={`btn btn-chip ${activeTab === 'transcript' ? 'active' : ''}`}
@@ -50,19 +80,6 @@ export function RightPanel({
             Пропущено ({skippedOrders.length})
           </button>
         </div>
-
-        {hasFilters && (
-          <button
-            type="button"
-            className="btn btn-chip"
-            onClick={() =>
-              onUpdateFilters({ min_price: null, max_pickup_m: null, excluded_zones: [] })
-            }
-          >
-            <RotateCcw size={12} />
-            Сбросить фильтры
-          </button>
-        )}
       </div>
 
       {hasFilters && (
@@ -72,6 +89,7 @@ export function RightPanel({
             borderBottom: '1px solid var(--border)',
             display: 'flex',
             flexWrap: 'wrap',
+            alignItems: 'center',
             gap: 6,
           }}
         >
@@ -81,7 +99,6 @@ export function RightPanel({
               className="badge badge-warn"
               style={{ border: 'none' }}
               onClick={() => onUpdateFilters({ ...filters, min_price: null })}
-              title="Нажмите, чтобы убрать фильтр цены"
             >
               От {filters.min_price} ₽ ×
             </button>
@@ -92,7 +109,6 @@ export function RightPanel({
               className="badge badge-warn"
               style={{ border: 'none' }}
               onClick={() => onUpdateFilters({ ...filters, max_pickup_m: null })}
-              title="Нажмите, чтобы убрать фильтр подачи"
             >
               Подача ≤ {formatDistanceMeters(filters.max_pickup_m)} ×
             </button>
@@ -107,14 +123,24 @@ export function RightPanel({
               Без зон: {filters.excluded_zones.join(', ')} ×
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn-chip"
+            onClick={() =>
+              onUpdateFilters({ min_price: null, max_pickup_m: null, excluded_zones: [] })
+            }
+          >
+            <RotateCcw size={12} />
+            Сбросить
+          </button>
         </div>
       )}
 
-      <div className="panel-body">
+      <div className="panel-body ai-body">
         {activeTab === 'transcript' ? (
           transcript.length === 0 ? (
             <div style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 24 }}>
-              Здесь появятся реплики водителя и подсказки помощника. Нажмите «Пуск».
+              Нажмите «Пуск» сверху или задайте команду голосом / текстом внизу.
             </div>
           ) : (
             transcript.map((item) => (
@@ -137,29 +163,55 @@ export function RightPanel({
           )
         ) : skippedOrders.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 24 }}>
-            Помощник пока не скрывал заказы. Задайте фильтр (например: «только от 300 рублей»).
+            Пока нет заказов, скрытых помощником. Задайте фильтр (например: «только от 300»).
           </div>
         ) : (
           skippedOrders.map((item) => (
-            <div key={item.order_id} className="order-card">
-              <div className="order-top">
+            <div
+              key={item.order_id}
+              style={{
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 12,
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <strong>Заказ #{item.order_id}</strong>
                 <span className="badge badge-warn">{item.reason}</span>
               </div>
               {item.order && (
-                <div className="order-stats">
-                  <span>{item.order.passenger_price ?? '—'} ₽</span>
-                  <span>Подача {formatDistanceMeters(item.order.pickup_m)}</span>
-                  <span>
-                    Зона {item.order.from_zone ?? '?'} → {item.order.to_zone ?? '?'}
-                  </span>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {item.order.passenger_price ?? '—'} ₽ · Подача{' '}
+                  {formatDistanceMeters(item.order.pickup_m)} · Зона{' '}
+                  {item.order.from_zone ?? '?'} → {item.order.to_zone ?? '?'}
                 </div>
               )}
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Скрыт в {item.ts.slice(11)}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Скрыт в {item.ts.slice(11)}
+              </div>
             </div>
           ))
         )}
       </div>
+
+      <DriverInputBar
+        isListening={isListening}
+        interimSpeech={interimSpeech}
+        voiceError={voiceError}
+        passengerInCar={passengerInCar}
+        soundEnabled={soundEnabled}
+        processLocally={processLocally}
+        assistantMode={assistantMode}
+        onToggleMic={onToggleMic}
+        onSendText={onSendText}
+        onTogglePassenger={onTogglePassenger}
+        onToggleSound={onToggleSound}
+        onToggleProcessLocally={onToggleProcessLocally}
+      />
     </section>
   );
 }

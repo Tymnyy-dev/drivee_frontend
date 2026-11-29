@@ -1,98 +1,153 @@
-import { MapPin, Navigation, Radar } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { MoreVertical } from 'lucide-react';
 import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
 import type { DriverDecision } from '../types/simulator';
-import type { OrderSnapshot } from '../types/ws';
+import type { DriverFilters, OrderSnapshot } from '../types/ws';
 
 interface FeedPanelProps {
   driverZone: number | null;
   radiusM: number;
   orders: OrderSnapshot[];
   decisionsByOrder: Record<number, DriverDecision>;
+  skippedIds: Set<number>;
+  filters: DriverFilters;
+  onSelectOrder: (order: OrderSnapshot) => void;
   mobileHidden: boolean;
 }
+
+type FeedFilterPill = 'all' | 'visible' | 'nearby';
 
 export function FeedPanel({
   driverZone,
   radiusM,
   orders,
   decisionsByOrder,
+  skippedIds,
+  filters,
+  onSelectOrder,
   mobileHidden,
 }: FeedPanelProps) {
+  const [pill, setPill] = useState<FeedFilterPill>('all');
+
+  const visibleOrders = useMemo(() => {
+    if (pill === 'visible') {
+      return orders.filter((o) => !skippedIds.has(o.order_id));
+    }
+    if (pill === 'nearby') {
+      return orders.filter((o) => o.pickup_m <= 1500);
+    }
+    return orders;
+  }, [orders, pill, skippedIds]);
+
   return (
     <section className={`panel ${mobileHidden ? 'mobile-hidden' : ''}`}>
-      <div className="panel-header">
-        <div className="panel-title">
-          <Navigation size={16} style={{ color: 'var(--accent)' }} />
-          Лента заказов ({orders.length})
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <span className="badge badge-blue">
-            <MapPin size={12} />
-            {driverZone != null ? `Зона ${driverZone}` : 'Зона: не определена'}
+      <div className="filter-pills-row">
+        <button
+          type="button"
+          className={`filter-pill ${pill === 'all' ? 'active' : ''}`}
+          onClick={() => setPill('all')}
+        >
+          Все ({orders.length})
+        </button>
+        <button
+          type="button"
+          className={`filter-pill ${pill === 'visible' ? 'active' : ''}`}
+          onClick={() => setPill('visible')}
+        >
+          Подходящие
+        </button>
+        <button
+          type="button"
+          className={`filter-pill ${pill === 'nearby' ? 'active' : ''}`}
+          onClick={() => setPill('nearby')}
+        >
+          Рядом ≤ 1.5 км
+        </button>
+        <span className="filter-pill" style={{ cursor: 'default', opacity: 0.9 }}>
+          {driverZone != null ? `Зона ${driverZone}` : 'Зона —'} ·{' '}
+          {radiusM > 0 ? formatDistanceMeters(radiusM) : 'Радиус —'}
+        </span>
+        {filters.min_price != null && (
+          <span className="filter-pill" style={{ background: '#4d7c0f' }}>
+            От {filters.min_price} ₽
           </span>
-          <span className="badge">
-            <Radar size={12} />
-            {radiusM > 0 ? `Радиус ${formatDistanceMeters(radiusM)}` : 'Радиус —'}
-          </span>
-        </div>
+        )}
       </div>
 
       <div className="panel-body">
-        {orders.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 24 }}>
+        {visibleOrders.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 14, textAlign: 'center', padding: 32 }}>
             В текущем снимке ленты заказов нет.
           </div>
         ) : (
-          orders.map((order) => {
-            const decision = decisionsByOrder[order.order_id];
-            const cardClass =
-              decision?.decision === 'accept' || decision?.decision === 'bid'
-                ? 'order-card accepted'
-                : decision?.decision === 'skip'
-                ? 'order-card skipped'
-                : 'order-card';
+          <div className="feed-list">
+            {visibleOrders.map((order) => {
+              const decision = decisionsByOrder[order.order_id];
+              const isSkipped = skippedIds.has(order.order_id) || decision?.decision === 'skip';
+              const isTaken = decision?.decision === 'accept' || decision?.decision === 'bid';
 
-            return (
-              <article key={order.order_id} className={cardClass}>
-                <div className="order-top">
-                  <div>
-                    <span className="order-price">
-                      {order.passenger_price != null ? `${order.passenger_price} ₽` : '— ₽'}
-                    </span>
-                    {order.recommended_price != null && (
-                      <span className="order-rec" style={{ marginLeft: 8 }}>
-                        рек. {order.recommended_price} ₽
-                      </span>
-                    )}
+              return (
+                <button
+                  key={order.order_id}
+                  type="button"
+                  className={`feed-row ${isTaken ? 'accepted' : ''} ${
+                    isSkipped && !isTaken ? 'skipped' : ''
+                  }`}
+                  onClick={() => onSelectOrder(order)}
+                >
+                  <div className="zone-avatar-col">
+                    <div className="zone-avatar">Z{order.from_zone ?? '?'}</div>
+                    <div className="zone-submeta">
+                      #{order.order_id}
+                      <br />
+                      {order.created_ts ? order.created_ts.slice(11, 16) : ''}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <span className="badge badge-blue">
-                      Подача {formatDistanceMeters(order.pickup_m)}
-                    </span>
-                    {decision && (
-                      <span className="badge badge-accent">
-                        {decision.decision === 'accept'
-                          ? 'Взят'
-                          : decision.decision === 'bid'
-                          ? `Ставка ${decision.bid ?? ''} ₽`
-                          : 'Пропущен'}
+
+                  <div className="feed-main-col">
+                    <div className="feed-from">
+                      Зона {order.from_zone ?? '?'} → Зона {order.to_zone ?? '?'}
+                    </div>
+                    <div className="feed-to">
+                      Маршрут {formatDistanceMeters(order.trip_distance_m)} ·{' '}
+                      {formatDurationSeconds(order.trip_duration_s)}
+                    </div>
+
+                    <div className="feed-price-line">
+                      <span className="feed-price">
+                        {order.passenger_price != null ? `${order.passenger_price} ₽` : '— ₽'}
                       </span>
-                    )}
+                      <span className="feed-pickup">
+                        ~{formatDistanceMeters(order.pickup_m)}
+                      </span>
+
+                      {order.recommended_price != null && (
+                        <span className="ribbon-tag">рек. {order.recommended_price} ₽</span>
+                      )}
+
+                      {decision && (
+                        <span className="ribbon-tag green">
+                          {decision.decision === 'accept'
+                            ? 'Взят'
+                            : decision.decision === 'bid'
+                            ? `Ставка ${decision.bid ?? ''} ₽`
+                            : 'Пропущен'}
+                        </span>
+                      )}
+
+                      {!decision && isSkipped && (
+                        <span className="ribbon-tag amber">Скрыт ИИ</span>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div className="order-route">
-                  Зона {order.from_zone ?? '?'} → Зона {order.to_zone ?? '?'}
-                </div>
-
-                <div className="order-stats">
-                  <span>Заказ #{order.order_id}</span>
-                  <span>Маршрут: {formatDistanceMeters(order.trip_distance_m)}</span>
-                  <span>Время: {formatDurationSeconds(order.trip_duration_s)}</span>
-                </div>
-              </article>
-            );
-          })
+                  <div className="feed-more-col">
+                    <MoreVertical size={18} />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
     </section>
