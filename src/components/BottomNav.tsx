@@ -1,52 +1,33 @@
-import { List, Sparkles, Wallet } from 'lucide-react';
+import type { CSSProperties } from 'react';
 
-export type MobileMainView = 'orders' | 'ai' | 'payment';
+export type DriverView = 'orders' | 'priority' | 'payment' | 'ai';
+
+const tabs = [
+  { view: 'orders', label: 'Заказы', asset: 'orders' },
+  { view: 'priority', label: 'Приоритет', asset: 'priority' },
+  { view: 'payment', label: 'Оплата', asset: 'payment' },
+  { view: 'ai', label: 'ИИ-помощник', asset: 'budee' },
+] as const;
 
 interface BottomNavProps {
-  activeView: MobileMainView;
+  activeView: DriverView;
   isListening: boolean;
-  ordersCount: number;
-  skippedCount: number;
-  onSelectView: (view: MobileMainView) => void;
+  onSelectView: (view: DriverView) => void;
 }
 
-export function BottomNav({
-  activeView,
-  isListening,
-  ordersCount,
-  skippedCount,
-  onSelectView,
-}: BottomNavProps) {
+export function BottomNav({ activeView, isListening, onSelectView }: BottomNavProps) {
   return (
-    <nav className="bottom-nav" aria-label="Нижняя навигация">
-      <button
-        type="button"
-        className={`bottom-nav-item ${activeView === 'orders' ? 'active' : ''}`}
-        onClick={() => onSelectView('orders')}
-      >
-        <List size={20} />
-        <span>Заказы ({ordersCount})</span>
-      </button>
-
-      <button
-        type="button"
-        className={`bottom-ai-btn ${activeView === 'ai' ? 'active' : ''} ${
-          isListening ? 'listening' : ''
-        }`}
-        onClick={() => onSelectView('ai')}
-      >
-        <Sparkles size={18} />
-        <span>{isListening ? 'Слушаю...' : 'Режим ИИ'}</span>
-      </button>
-
-      <button
-        type="button"
-        className={`bottom-nav-item ${activeView === 'payment' ? 'active' : ''}`}
-        onClick={() => onSelectView('payment')}
-      >
-        <Wallet size={20} />
-        <span>Оплата{skippedCount > 0 ? ` · ${skippedCount}` : ''}</span>
-      </button>
+    <nav className="driver-nav" aria-label="Нижняя навигация">
+      {tabs.map(({ view, label, asset }) => (
+        <button key={view} className={`driver-tab driver-tab-${asset}`}
+          aria-current={activeView === view ? 'page' : undefined}
+          aria-label={view === 'ai' && isListening ? 'ИИ-помощник слушает' : label}
+          onClick={() => onSelectView(view)}>
+          <span className="driver-tab-icon" aria-hidden="true"
+            style={{ '--drivee-icon': `url("/drivee/${asset}.svg")` } as CSSProperties} />
+          <span>{label}</span>
+        </button>
+      ))}
     </nav>
   );
 }

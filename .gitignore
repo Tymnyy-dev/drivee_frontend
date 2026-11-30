@@ -23,8 +23,11 @@ venv/
 *.csv
 data/
 shifts_sample/
-!docs/**
 !public/sample-shift/*.csv
+
+# Local reports and design references
+/AI/
+/docs/
 
 # Editor & OS
 .vscode/*

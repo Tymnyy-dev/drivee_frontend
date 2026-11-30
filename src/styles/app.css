@@ -1,15 +1,15 @@
 :root {
-  --bg: #2f3338;
-  --bg-deep: #24272b;
-  --surface: #343940;
-  --surface-2: #3d434b;
-  --pill: #4b515a;
-  --border: #434851;
-  --text: #f5f7fa;
-  --text-muted: #a6adb8;
-  --accent: #a7e922;
-  --accent-text: #151912;
-  --blue: #38bdf8;
+  --bg: #101113;
+  --bg-deep: #09090b;
+  --surface: #18191d;
+  --surface-2: #24252a;
+  --pill: #2a2b31;
+  --border: rgba(255, 255, 255, 0.09);
+  --text: #f7f7f8;
+  --text-muted: #9a9ca5;
+  --accent: #c6f135;
+  --accent-text: #14160a;
+  --blue: #8ab4ff;
   --busy: #ef6c75;
   --amber: #f59e0b;
   --danger: #ef4444;
@@ -49,7 +49,9 @@ button {
   height: 100dvh;
   overflow: hidden;
   position: relative;
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 80% -10%, rgba(198, 241, 53, 0.09), transparent 27rem),
+    var(--bg);
 }
 
 /* Drivee top app bar (like drivee_start.jpg) */
@@ -58,8 +60,10 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 14px;
-  background: var(--bg);
+  padding: 12px 18px;
+  background: rgba(16, 17, 19, 0.86);
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border);
   z-index: 25;
 }
 
@@ -67,8 +71,8 @@ button {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  border: none;
-  background: transparent;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.025);
   color: var(--text);
   display: inline-flex;
   align-items: center;
@@ -77,7 +81,8 @@ button {
 }
 
 .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--border);
 }
 
 /* Center pill status toggle ("Занят" / "На линии") */
@@ -86,9 +91,9 @@ button {
   align-items: center;
   padding: 3px;
   border-radius: 999px;
-  border: 1.5px solid var(--busy);
-  background: var(--bg-deep);
-  min-width: 196px;
+  border: 1px solid rgba(239, 108, 117, 0.5);
+  background: rgba(255, 255, 255, 0.025);
+  min-width: 210px;
   height: 40px;
   position: relative;
   transition: border-color 0.2s ease;
@@ -141,8 +146,9 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 14px;
-  background: var(--bg-deep);
+  padding: 8px 18px;
+  background: rgba(9, 9, 11, 0.74);
+  backdrop-filter: blur(14px);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
 }
@@ -159,7 +165,7 @@ button {
   font-size: 15px;
   font-weight: 700;
   color: var(--accent);
-  background: var(--surface);
+  background: rgba(198, 241, 53, 0.08);
   border: 1px solid var(--border);
   padding: 4px 10px;
   border-radius: 8px;
@@ -169,8 +175,8 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 14px 6px;
-  background: var(--bg-deep);
+  padding: 6px 18px 8px;
+  background: rgba(9, 9, 11, 0.74);
   border-bottom: 1px solid var(--border);
   font-size: 11px;
   color: var(--text-muted);
@@ -188,7 +194,7 @@ button {
   justify-content: center;
   gap: 6px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--text);
   border-radius: 12px;
   padding: 8px 14px;
@@ -198,7 +204,8 @@ button {
 }
 
 .btn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .btn:disabled {
@@ -247,7 +254,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px 10px;
+  padding: 12px 18px;
   overflow-x: auto;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -265,13 +272,14 @@ button {
   padding: 7px 14px;
   font-size: 13px;
   font-weight: 600;
-  background: var(--pill);
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid transparent;
   color: var(--text);
 }
 
 .filter-pill.active {
-  background: #ffffff;
-  color: #1b1e22;
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Settings drawer */
@@ -307,7 +315,8 @@ button {
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0;
+  gap: 1px;
+  background: var(--border);
 }
 
 .panel {
@@ -315,12 +324,12 @@ button {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
+  background: rgba(16, 17, 19, 0.94);
 }
 
 .panel-right {
-  border-left: 1px solid var(--border);
-  background: var(--bg-deep);
+  border-left: none;
+  background: rgba(11, 12, 14, 0.96);
 }
 
 .panel-header {
@@ -328,7 +337,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -356,9 +365,9 @@ button {
   display: grid;
   grid-template-columns: 58px 1fr 24px;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 15px 18px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  background: transparent;
   text-align: left;
   width: 100%;
   border-left: none;
@@ -369,7 +378,7 @@ button {
 }
 
 .feed-row:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .feed-row.accepted {
@@ -391,8 +400,9 @@ button {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #0ea5e9, #0284c7);
-  color: #ffffff;
+  background: rgba(138, 180, 255, 0.12);
+  border: 1px solid rgba(138, 180, 255, 0.24);
+  color: var(--blue);
   font-weight: 800;
   font-size: 13px;
   display: flex;
@@ -438,7 +448,7 @@ button {
 .feed-price {
   font-size: 17px;
   font-weight: 700;
-  color: var(--accent);
+  color: #d9ff65;
 }
 
 .feed-pickup {
@@ -454,8 +464,9 @@ button {
   font-size: 12px;
   font-weight: 600;
   color: #ffffff;
-  background: #64748b;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%);
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  clip-path: none;
 }
 
 .ribbon-tag.blue {
@@ -679,7 +690,7 @@ button {
 
 /* AI panel & transcript */
 .ai-body {
-  padding: 12px 14px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -697,14 +708,14 @@ button {
 
 .msg-assistant {
   align-self: flex-start;
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
 }
 
 .msg-driver {
   align-self: flex-end;
-  background: rgba(56, 189, 248, 0.18);
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(198, 241, 53, 0.1);
+  border: 1px solid rgba(198, 241, 53, 0.18);
 }
 
 .msg-meta {
@@ -717,7 +728,8 @@ button {
 
 /* Driver input bar inside AI panel */
 .input-bar {
-  background: var(--bg);
+  background: rgba(9, 9, 11, 0.76);
+  backdrop-filter: blur(16px);
   border-top: 1px solid var(--border);
   padding: 10px 12px;
   display: flex;
@@ -793,14 +805,14 @@ button {
   display: none;
 }
 
-/* Bottom navigation (Заказы | [ИИ-режим] | Оплата) */
+/* Bottom navigation: orders, priority, payment and AI assistant */
 .bottom-nav {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: repeat(4, 1fr);
   align-items: center;
-  background: var(--bg-deep);
+  background: rgba(9, 9, 11, 0.94);
   border-top: 1px solid var(--border);
-  padding: 6px 12px 8px;
+  padding: 9px 18px max(10px, env(safe-area-inset-bottom));
   z-index: 30;
 }
 
@@ -823,20 +835,18 @@ button {
 }
 
 .bottom-ai-btn {
-  border: none;
-  height: 52px;
-  padding: 0 22px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
+  border: 0;
+  width: 100%;
+  height: 46px;
+  padding: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 800;
-  box-shadow: 0 6px 20px rgba(167, 233, 34, 0.35);
-  transition: transform 0.12s ease, box-shadow 0.15s ease;
+  box-shadow: none;
+  transition: transform 0.18s ease, color 0.18s ease, background 0.18s ease;
 }
 
 .bottom-ai-btn:active {
@@ -844,14 +854,33 @@ button {
 }
 
 .bottom-ai-btn.active {
-  box-shadow: 0 0 0 3px #ffffff, 0 6px 22px rgba(167, 233, 34, 0.45);
+  background: rgba(138, 180, 255, 0.12);
+  color: var(--blue);
+  box-shadow: inset 0 0 0 1px rgba(138, 180, 255, 0.2);
 }
 
 .bottom-ai-btn.listening {
-  background: var(--danger);
-  color: #ffffff;
-  box-shadow: 0 0 0 3px #fecaca;
+  background: rgba(198, 241, 53, 0.14);
+  color: var(--accent);
+  animation: ai-orb-listening 1.45s ease-in-out infinite;
 }
+
+@keyframes ai-orb-listening {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(198, 241, 53, 0.15); }
+  50% { box-shadow: inset 0 0 0 1px rgba(198, 241, 53, 0.5), 0 0 16px rgba(198, 241, 53, 0.12); }
+}
+
+.shift-summary-card {
+  background: linear-gradient(135deg, rgba(198, 241, 53, 0.11), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(198, 241, 53, 0.18);
+  border-radius: 16px;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.summary-value { font-size: 18px; font-weight: 750; color: var(--accent); margin-top: 5px; font-variant-numeric: tabular-nums; }
 
 /* Loader screen */
 .loader-screen {
@@ -904,8 +933,245 @@ button {
   font-size: 12px;
 }
 
-/* Desktop vs Mobile visibility */
-@media (max-width: 1023px) {
+/* Legacy driver panels use the width of the embedded screen. */
+@container driver-screen (max-width: 1023px) {
+  .driver-app {
+    --bg: #363b44;
+    --bg-deep: #363b44;
+    --surface: #363b44;
+    --surface-2: #484d57;
+    --pill: #484d57;
+    --border: rgba(248, 249, 250, 0.08);
+    --text: #f8f9fa;
+    --text-muted: #a7adba;
+    --blue: #37adf0;
+  }
+
+  .app-shell {
+    background: #363b44;
+  }
+
+  .drivee-header {
+    height: 98px;
+    padding: 37px 16px 10px;
+    background: #363b44;
+    border: 0;
+    backdrop-filter: none;
+  }
+
+  .icon-btn {
+    width: 42px;
+    height: 42px;
+    background: transparent;
+    color: #f8f9fa;
+  }
+
+  .icon-btn:hover {
+    border-color: transparent;
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .status-switch-frame {
+    width: 199px;
+    min-width: 199px;
+    height: 39px;
+    border: 1px solid #ef647b;
+    background: transparent;
+  }
+
+  .status-switch-frame.online {
+    border-color: #37adf0;
+  }
+
+  .status-switch-knob {
+    width: 92px;
+    background: #f4647d;
+    color: #262a30;
+    font-size: 18px;
+    font-weight: 400;
+  }
+
+  .status-switch-frame.online .status-switch-knob {
+    transform: translateX(101px);
+    background: #37adf0;
+  }
+
+  .status-switch-hint { font-size: 12px; }
+
+  .sim-strip,
+  .seek-bar {
+    display: none;
+  }
+
+  .filter-pills-row {
+    min-height: 57px;
+    padding: 7px 16px 18px;
+    gap: 8px;
+    background: #363b44;
+    border: 0;
+  }
+
+  .filter-pill {
+    min-height: 32px;
+    padding: 6px 16px;
+    border-radius: 20px;
+    background: #484d57;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 400;
+  }
+
+  .filter-pill.active {
+    background: #fff;
+    color: #202329;
+  }
+
+  .workspace-grid {
+    background: #363b44;
+  }
+
+  .panel,
+  .panel-right {
+    background: #363b44;
+  }
+
+  .feed-row {
+    background: #363b44;
+    grid-template-columns: 164px minmax(0, 1fr) 22px;
+    gap: 10px;
+    min-height: 185px;
+    padding: 18px 12px 16px 18px;
+    align-items: start;
+    border-bottom-color: #4b505a;
+  }
+
+  .feed-row:hover { background: #3d424c; }
+
+  .zone-avatar-col {
+    align-items: center;
+    gap: 7px;
+  }
+
+  .zone-avatar {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: #14b8ee;
+    border: 0;
+    color: #202329;
+    font-size: 17px;
+  }
+
+  .zone-submeta {
+    width: 100%;
+    color: #f8f9fa;
+    font-size: 14px;
+    line-height: 1.42;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .feed-main-col {
+    gap: 7px;
+    padding-top: 1px;
+  }
+
+  .feed-from {
+    color: #fff;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.28;
+  }
+
+  .feed-to {
+    color: #f8f9fa;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+
+  .feed-price-line {
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .feed-price {
+    color: #94e72b;
+    font-size: 20px;
+    font-weight: 400;
+  }
+
+  .feed-pickup {
+    color: #a7adba;
+    font-size: 17px;
+  }
+
+  .ribbon-tag {
+    padding: 3px 10px;
+    border-radius: 0;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 400;
+    background: #4f5d70;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 50%, 100% 100%, 0 100%);
+  }
+
+  .ribbon-tag.green { background: #4757ef; }
+  .ribbon-tag.blue { background: #058cc5; }
+  .ribbon-tag.amber { background: #a56c1e; }
+
+  .feed-more-col {
+    color: #a7adba;
+    padding-top: 63px;
+  }
+
+  .bottom-nav {
+    height: 65px;
+    min-height: 65px;
+    padding: 0;
+    background: #363b44;
+    border: 0;
+  }
+
+  .bottom-nav-item,
+  .bottom-ai-btn {
+    height: 65px;
+    min-height: 65px;
+    padding: 8px 4px 7px;
+    gap: 3px;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 400;
+  }
+
+  .bottom-nav-item { color: #a7adba; }
+  .bottom-nav-item.active { color: #37adf0; }
+
+  .bottom-nav-item svg,
+  .bottom-ai-btn svg {
+    width: 25px;
+    height: 25px;
+    stroke-width: 1.75;
+  }
+
+  .bottom-ai-btn {
+    align-self: stretch;
+    color: #a7adba;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .bottom-ai-btn.active {
+    background: transparent;
+    color: #37adf0;
+    box-shadow: none;
+  }
+
+  .bottom-ai-btn.listening {
+    background: transparent;
+    color: #37adf0;
+  }
+
   .hide-mobile {
     display: none !important;
   }

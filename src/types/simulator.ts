@@ -133,6 +133,7 @@ export type AssistantBusEvent =
     }
   | {
       type: 'driver_utterance';
+      order_id?: number;
       event_id: string;
       ts: string;
       real_ts: string;

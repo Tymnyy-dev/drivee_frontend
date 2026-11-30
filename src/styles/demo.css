@@ -1,0 +1,81 @@
+.budee-shell {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  background: #363b44;
+}
+.demo-controls, .demo-events, .phone-camera { display: none; }
+.phone-slot, .phone-display { min-width: 0; min-height: 0; height: 100%; }
+.phone-display { container: driver-screen / inline-size; }
+.phone-footprint, .phone-device { height: 100%; }
+
+.demo-control-stack { display: grid; gap: 12px; }
+.demo-control-stack section {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #293949;
+  border-radius: 12px;
+  background: #17232f;
+}
+.demo-control-stack h2 { margin: 0 0 4px; color: #f1f6fb; font-size: 14px; }
+.demo-control-stack p { margin: 0; color: #b6c5d4; font-size: 12px; overflow-wrap: anywhere; }
+.demo-control-stack p[role="alert"] { color: #ff9da7; }
+.demo-field { display: grid; gap: 5px; min-width: 0; color: #b6c5d4; font-size: 12px; }
+.demo-field input, .demo-field select { min-width: 0; width: 100%; padding: 7px; border: 1px solid #344657; border-radius: 7px; background: #111b25; color: #f1f6fb; }
+.demo-control-stack .btn, .driver-simulation-heading .btn { justify-content: center; }
+.demo-button-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.demo-button-row button { flex: 1; }
+.demo-button-row button[aria-pressed="true"] { background: #d2ee91; color: #19250b; }
+.demo-clock { font: 600 27px/1.15 Inter, sans-serif; font-variant-numeric: tabular-nums; color: #d2ee91; }
+.demo-progress { width: 100%; accent-color: #d2ee91; }
+.demo-stream { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.demo-stream header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.demo-stream header h2 { margin: 0; font-size: 19px; }
+.demo-stream header span { padding: 4px 9px; background: #233444; border-radius: 20px; font-size: 12px; }
+.demo-stream > p { color: #b6c5d4; font-size: 13px; }
+.demo-event-list { margin: 16px 0 0; padding: 0; overflow: auto; list-style: none; }
+.demo-event-list li { padding: 10px 0; border-bottom: 1px solid #293949; }
+.demo-event-list li > div { display: flex; gap: 8px; color: #b6c5d4; font-size: 11px; }
+.demo-event-list time { font-variant-numeric: tabular-nums; }
+.demo-event-list p { margin: 5px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+
+@media (min-width: 768px) {
+  .budee-shell {
+    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+    gap: clamp(14px, 2vw, 30px);
+    padding: clamp(12px, 2vh, 24px) clamp(14px, 3vw, 48px);
+    background: radial-gradient(ellipse at 50% 0%, #26374a, #0e151e 72%);
+  }
+  .demo-controls, .demo-events {
+    min-height: 0;
+    padding: 17px;
+    border: 1px solid #293949;
+    border-radius: 16px;
+    background: #111b25;
+  }
+  .demo-controls { display: block; overflow: auto; }
+  .demo-controls h1 { margin: 0 0 17px; color: #eaf2fb; font-size: 26px; }
+  .demo-controls h1 span { display: block; margin-top: 3px; color: #b6c5d4; font-size: 12px; font-weight: 400; }
+  .phone-slot { display: grid; place-items: center; }
+  .phone-footprint { width: calc(414px * var(--phone-scale)); height: calc(868px * var(--phone-scale)); }
+  .phone-slot .phone-device {
+    position: relative;
+    width: 414px;
+    height: 868px;
+    padding: 12px;
+    border-radius: 48px;
+    background: linear-gradient(145deg, #9298a0 0%, #35373d 16%, #101116 48%, #555961 100%);
+    box-shadow: inset 0 0 0 2px #777b82, inset 0 0 0 5px #17181e, 0 14px 50px #080c12b3;
+    transform: scale(var(--phone-scale));
+    transform-origin: top left;
+  }
+  .phone-display { border-radius: 36px; overflow: hidden; }
+  .phone-camera { display: block; position: absolute; z-index: 1; width: 5px; height: 5px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #566984, #090a10 62%); top: 4px; left: calc(50% - 2.5px); }
+  .driver-app { --driver-safe-top: 0px; --driver-safe-right: 0px; --driver-safe-bottom: 0px; --driver-safe-left: 0px; }
+}
+
+@media (min-width: 1200px) {
+  .budee-shell { grid-template-columns: minmax(245px, 1fr) minmax(0, 460px) minmax(245px, 1fr); }
+  .demo-events { display: block; overflow: hidden; }
+}

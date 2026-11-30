@@ -107,7 +107,7 @@ export class MockAssistant implements AssistantPlugin {
       }
 
       case 'driver_utterance': {
-        this.handleDriverCommand(event.text, event.ts, api, event.active_notification_order_id);
+        this.handleDriverCommand(event.text, event.ts, api, event.order_id ?? event.active_notification_order_id);
         break;
       }
 

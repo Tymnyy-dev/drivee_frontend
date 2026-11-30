@@ -1,0 +1,210 @@
+@font-face {
+  font-family: Inter;
+  src: url('/drivee/inter.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.driver-app {
+  --driver-bg: #363b44;
+  --driver-nav-height: 65px;
+  --driver-safe-top: env(safe-area-inset-top, 0px);
+  --driver-safe-right: env(safe-area-inset-right, 0px);
+  --driver-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --driver-safe-left: env(safe-area-inset-left, 0px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--driver-bg);
+  color: white;
+  font-optical-sizing: none;
+  padding: var(--driver-safe-top) var(--driver-safe-right) var(--driver-safe-bottom) var(--driver-safe-left);
+}
+
+.driver-content { min-height: 0; overflow: auto; }
+.driver-content > .panel { height: 100%; }
+.driver-content .panel-right { border-left: 0; }
+.driver-message { padding: 16px; }
+.driver-orders { position: relative; display: flex; flex-direction: column; height: 100%; }
+.driver-header { flex: none; }
+.driver-status-row { position: relative; height: 58.851px; }
+.driver-status-row button, .drivee-filters button, .walking-orders, .route-orders, .driver-tab {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.driver-status-row .drivee-menu,
+.driver-status-row .drivee-settings {
+  position: absolute;
+  top: 5px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+}
+.drivee-menu { left: 5.05px; }
+.drivee-settings { right: 7.1px; }
+.drivee-menu img { width: 18.6718px; height: 11.6959px; }
+.drivee-settings img { width: 22.8278px; height: 25.4994px; }
+
+.driver-status-row .drivee-status {
+  position: absolute;
+  top: 7.199px;
+  left: calc(50% - 2.6415px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  width: min(199.483px, 58%);
+  height: 39.184px;
+  padding: 2.671px;
+  border: .891px solid #ef647b;
+  border-radius: 21.373px;
+  background: transparent;
+  color: #262a30;
+}
+.drivee-status span {
+  display: grid;
+  place-items: center;
+  width: 91.726px;
+  max-width: 50%;
+  height: 32.060px;
+  border-radius: 19.592px;
+  background: #f4647d;
+  font: 400 14.249px/19.093px Inter, sans-serif;
+}
+.driver-status-row .drivee-status[aria-pressed="false"] { justify-content: flex-end; border-color: #a7adba; }
+.drivee-status[aria-pressed="false"] span { background: #fff; }
+
+.drivee-filters {
+  display: flex;
+  gap: 8.015px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 8.015px 16.03px 4px;
+}
+.drivee-filters button {
+  flex: none;
+  height: 32.060px;
+  border-radius: 20.483px;
+  padding-inline: 14px;
+  background: #484d57;
+  color: white;
+  white-space: nowrap;
+  font: 400 14.249px/19.093px Inter, sans-serif;
+}
+.drivee-filters button:nth-child(1) { width: 55.214px; }
+.drivee-filters button:nth-child(2) { width: 72.134px; }
+.drivee-filters button:nth-child(3) { width: 81.040px; }
+.drivee-filters button:nth-child(4) { width: 106.866px; }
+.drivee-filters button[aria-pressed="true"] { background: white; color: #202329; }
+
+.driver-feed { display: flex; flex: 1; min-height: 0; padding-bottom: 125px; }
+.driver-feed > .panel { width: 100%; }
+.walking-orders, .route-orders {
+  position: absolute;
+  cursor: default;
+}
+.walking-orders {
+  right: 12.347px;
+  bottom: 71.347px;
+  width: 49.653px;
+  height: 49.653px;
+  border-radius: 25.278px;
+  background: white;
+}
+.walking-orders img { position: absolute; left: 13.85px; top: 10.6px; width: 20.9219px; height: 24.9694px; }
+.walking-orders span {
+  position: absolute;
+  top: -10px;
+  left: 24px;
+  display: grid;
+  place-items: center;
+  width: 37.014px;
+  height: 27.986px;
+  border: 2.708px solid #363b44;
+  border-radius: 14.444px;
+  background: white;
+  color: #21252a;
+  font: 400 14.444px/18.778px Inter, sans-serif;
+}
+.route-orders {
+  right: 2.167px;
+  bottom: 7.25px;
+  display: flex;
+  align-items: center;
+  gap: 10.092px;
+  width: 205.833px;
+  height: 48.75px;
+  padding-left: 19.7px;
+  border-radius: 25.278px;
+  background: #4b505a;
+  color: white;
+  font: 400 18.056px/23.472px Inter, sans-serif;
+}
+.route-orders img { width: 18.9583px; height: 20.7639px; }
+
+.driver-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-height: var(--driver-nav-height);
+  background: var(--driver-bg);
+}
+.driver-tab {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 33.403px;
+  min-width: 0;
+  white-space: nowrap;
+  color: #a7adba;
+  background: transparent;
+  font: 400 10.833px/14.083px Inter, sans-serif;
+}
+.driver-tab[aria-current="page"] { color: #37adf0; }
+.driver-tab-icon {
+  position: absolute;
+  top: 10.83px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20.8392px;
+  height: 20.0605px;
+  background: currentColor;
+  mask: var(--drivee-icon) center / contain no-repeat;
+}
+.driver-tab-orders .driver-tab-icon { top: 13.83px; width: 19.5415px; height: 14.783px; }
+.driver-tab-payment .driver-tab-icon { top: 11.66px; width: 20.8391px; height: 19.1088px; }
+.driver-tab-budee .driver-tab-icon { width: 21px; height: 21px; }
+.driver-tab-budee { padding-top: 33px; line-height: normal; }
+.driver-tab-budee > span:last-child { transform: translateX(-2px); }
+
+.driver-app .modal-backdrop {
+  position: absolute;
+  align-items: flex-end;
+  padding: var(--driver-safe-top) var(--driver-safe-right) var(--driver-safe-bottom) var(--driver-safe-left);
+}
+.driver-app .zakaz-sheet { max-height: 100%; overflow: auto; border-radius: 20px 20px 0 0; }
+.driver-app .notif-overlay {
+  position: absolute;
+  top: auto;
+  bottom: calc(var(--driver-nav-height) + var(--driver-safe-bottom) + 10px);
+  width: calc(100% - 20px);
+  max-height: calc(100% - var(--driver-nav-height) - var(--driver-safe-top) - var(--driver-safe-bottom) - 20px);
+  overflow: auto;
+}
+.driver-simulation {
+  position: absolute;
+  z-index: 55;
+  inset: var(--driver-safe-top) var(--driver-safe-right) calc(var(--driver-nav-height) + var(--driver-safe-bottom)) var(--driver-safe-left);
+  overflow: auto;
+  padding: 16px;
+  background: #17232f;
+}
+.driver-simulation-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.driver-simulation-heading h2 { margin: 0; font-size: 15px; }

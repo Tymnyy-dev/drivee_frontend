@@ -172,8 +172,8 @@ export class WsAssistantBridge implements AssistantPlugin {
           real_ts: event.real_ts,
           payload: {
             text: event.text,
-            active_notification_order_id: event.active_notification_order_id,
-            last_announced_order_id: event.last_announced_order_id,
+            active_notification_order_id: event.order_id ?? event.active_notification_order_id,
+            last_announced_order_id: event.order_id ?? event.last_announced_order_id,
           },
         };
       case 'driver_state_changed':

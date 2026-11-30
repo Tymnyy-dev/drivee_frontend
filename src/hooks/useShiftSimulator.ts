@@ -31,6 +31,7 @@ const DEFAULT_FILTERS: DriverFilters = {
 
 export function useShiftSimulator() {
   const [dataset, setDataset] = useState<LoadedShiftDataset | null>(null);
+  const [loadedFiles, setLoadedFiles] = useState<File[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -45,13 +46,14 @@ export function useShiftSimulator() {
   const [activeNotification, setActiveNotification] = useState<ActiveNotification | null>(null);
 
   const [filters, setFilters] = useState<DriverFilters>(DEFAULT_FILTERS);
-  const [passengerInCar, setPassengerInCar] = useState(false);
+  const [passengerInCar, setPassengerInCar] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [processLocally, setProcessLocally] = useState(false);
 
   const [skippedOrders, setSkippedOrders] = useState<SkippedOrderItem[]>([]);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  const [simulationEvents, setSimulationEvents] = useState<AssistantBusEvent[]>([]);
   const [decisionsByOrder, setDecisionsByOrder] = useState<Record<number, DriverDecision>>({});
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('mock');
@@ -77,7 +79,7 @@ export function useShiftSimulator() {
   const currentMsRef = useRef(0);
   const activeNotifRef = useRef<ActiveNotification | null>(null);
   const filtersRef = useRef<DriverFilters>(DEFAULT_FILTERS);
-  const passengerInCarRef = useRef(false);
+  const passengerInCarRef = useRef(true);
   const soundEnabledRef = useRef(true);
   const ttlSecondsRef = useRef(6);
   const ordersByIdRef = useRef<Map<number, OrderSnapshot>>(new Map());
@@ -237,6 +239,9 @@ export function useShiftSimulator() {
   }, []);
 
   const dispatchToAssistant = useCallback((event: AssistantBusEvent) => {
+    if (event.type !== 'driver_utterance') {
+      setSimulationEvents((entries) => [...entries, event]);
+    }
     if (assistantModeRef.current === 'ws') {
       wsBridgeRef.current?.onEvent(event, assistantApiRef.current);
     } else {
@@ -375,6 +380,7 @@ export function useShiftSimulator() {
     setSkippedOrders([]);
     setTranscript([]);
     setLogEntries([]);
+    setSimulationEvents([]);
     setDecisionsByOrder({});
     setLoadError(null);
   }, []);
@@ -384,7 +390,9 @@ export function useShiftSimulator() {
       setIsLoading(true);
       setLoadError(null);
       try {
-        const loaded = await loadCsvFilesFromFileList(files, shiftId);
+        const selectedFiles = Array.from(files);
+        const loaded = await loadCsvFilesFromFileList(selectedFiles, shiftId);
+        setLoadedFiles(selectedFiles);
         initSimulatorFromDataset(loaded);
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Не удалось загрузить CSV');
@@ -400,6 +408,7 @@ export function useShiftSimulator() {
     setLoadError(null);
     try {
       const loaded = await loadSampleShiftDataset();
+      setLoadedFiles([]);
       initSimulatorFromDataset(loaded);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Не удалось загрузить демо-смену');
@@ -563,7 +572,7 @@ export function useShiftSimulator() {
   );
 
   const sendDriverText = useCallback(
-    (rawText: string, explicitRealTs?: string) => {
+    (rawText: string, explicitRealTs?: string, orderId?: number) => {
       const text = rawText.trim();
       if (!text || !datasetRef.current) return;
       speechOutRef.current.unlock();
@@ -574,7 +583,7 @@ export function useShiftSimulator() {
       appendTranscriptAndLog({
         ts,
         speaker: 'driver',
-        order_id: activeNotifRef.current?.order_id ?? lastAnnouncedOrderIdRef.current ?? null,
+        order_id: orderId ?? activeNotifRef.current?.order_id ?? lastAnnouncedOrderIdRef.current ?? null,
         action: 'command',
         bid: null,
         text,
@@ -587,6 +596,7 @@ export function useShiftSimulator() {
         ts,
         real_ts: realTs,
         text,
+        order_id: orderId,
         active_notification_order_id: activeNotifRef.current?.order_id ?? null,
         last_announced_order_id: lastAnnouncedOrderIdRef.current,
       });
@@ -712,6 +722,7 @@ export function useShiftSimulator() {
 
   return {
     dataset,
+    loadedFiles,
     timeline,
     loadError,
     isLoading,
@@ -745,6 +756,7 @@ export function useShiftSimulator() {
     skippedOrders,
     transcript,
     logEntries,
+    simulationEvents,
     decisionsByOrder,
 
     assistantMode,
