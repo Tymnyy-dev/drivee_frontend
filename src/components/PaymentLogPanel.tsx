@@ -1,6 +1,8 @@
 import { CheckCircle2, Download, Wallet } from 'lucide-react';
 import type { LoadedShiftDataset } from '../types/dataset';
 import type { DriverDecision } from '../types/simulator';
+import { BlurFade } from './ui/blur-fade';
+import { NumberTicker } from './ui/number-ticker';
 
 interface PaymentLogPanelProps {
   dataset: LoadedShiftDataset;
@@ -35,17 +37,8 @@ export function PaymentLogPanel({
       </div>
 
       <div className="panel-body ai-body">
-        <div
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 14,
-            padding: 14,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 10,
-          }}
-        >
+        <BlurFade>
+          <div className="shift-summary-card">
           <div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Смена / Водитель</div>
             <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>
@@ -54,11 +47,12 @@ export function PaymentLogPanel({
           </div>
           <div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Откликов / ставок</div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--accent)', marginTop: 4 }}>
-              {taken.length} ({estimatedSum} ₽)
+            <div className="summary-value">
+              <NumberTicker value={taken.length} /> <span>({estimatedSum.toLocaleString('ru-RU')} ₽)</span>
             </div>
           </div>
-        </div>
+          </div>
+        </BlurFade>
 
         <button
           type="button"

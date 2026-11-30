@@ -227,6 +227,28 @@ export function TopBar({
             <Download size={13} />
             Скачать log.csv ({logCount})
           </button>
+          <button
+            type="button"
+            className="btn btn-chip"
+            onClick={isPlaying ? onPause : onPlay}
+          >
+            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+            {isPlaying ? 'Пауза симуляции' : 'Запустить симуляцию'}
+          </button>
+          {SPEEDS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={`btn btn-chip ${speed === s ? 'active' : ''}`}
+              onClick={() => onSetSpeed(s)}
+            >
+              {s}×
+            </button>
+          ))}
+          <button type="button" className="btn btn-chip" onClick={() => onSeek(startMs)}>
+            <RotateCcw size={13} />
+            В начало
+          </button>
         </div>
       )}
 

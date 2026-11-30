@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { MoreVertical } from 'lucide-react';
 import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
+import { BlurFade } from './ui/blur-fade';
 import type { DriverDecision } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
 
@@ -87,7 +88,8 @@ export function FeedPanel({
               const isTaken = decision?.decision === 'accept' || decision?.decision === 'bid';
 
               return (
-                <button
+                <BlurFade key={order.order_id} delay={Math.min(visibleOrders.indexOf(order) * 0.035, 0.2)}>
+                  <button
                   key={order.order_id}
                   type="button"
                   className={`feed-row ${isTaken ? 'accepted' : ''} ${
@@ -144,7 +146,8 @@ export function FeedPanel({
                   <div className="feed-more-col">
                     <MoreVertical size={18} />
                   </div>
-                </button>
+                  </button>
+                </BlurFade>
               );
             })}
           </div>
