@@ -7,6 +7,8 @@ import { SmartNotificationOverlay } from '../components/SmartNotificationOverlay
 import { SimulationControls } from '../demo/SimulationControls';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import { OrdersScreen } from './OrdersScreen';
+import { BuddeeScreen, getRecommendedIds } from './BuddeeScreen';
+import { BuddeeRecommendation } from './BuddeeRecommendation';
 
 export function DriverApp({ panelOpen, onTogglePanel }: { panelOpen: boolean; onTogglePanel: () => void }) {
   const sim = useSimulator();
@@ -15,12 +17,18 @@ export function DriverApp({ panelOpen, onTogglePanel }: { panelOpen: boolean; on
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const selectedOrder = sim.feedOrders.find((order) => order.order_id === selectedOrderId);
   const notification = sim.activeNotification;
+  const recommendedIds = getRecommendedIds(sim);
+  const demoNotification = sim.assistantMode === 'mock' && notification?.order && !sim.decisionsByOrder[notification.order_id]
+    ? notification : null;
+  const selectedRecommendation = selectedOrder && view === 'ai' && recommendedIds.has(selectedOrder.order_id)
+    && !sim.decisionsByOrder[selectedOrder.order_id] ? selectedOrder : null;
 
   return (
     <main className="driver-app">
       <div className="driver-content">
         {(view === 'orders' || view === 'priority') && (
           <OrdersScreen panelOpen={panelOpen} onTogglePanel={onTogglePanel}
+            recommendedIds={recommendedIds}
             onSelectOrder={(order) => setSelectedOrderId(order.order_id)} />
         )}
         {view === 'payment' && (sim.dataset ? (
@@ -28,6 +36,8 @@ export function DriverApp({ panelOpen, onTogglePanel }: { panelOpen: boolean; on
             logCount={sim.logEntries.length} onExportLog={sim.exportLogCsv} mobileHidden={false} />
         ) : <p className="driver-message">Смена не загружена</p>)}
         {view === 'ai' && (
+          <BuddeeScreen onBack={() => setView('orders')} onSetup={onTogglePanel}
+            onSelectOrder={(order) => setSelectedOrderId(order.order_id)} history={
           <RightPanel activeTab={rightTab} onChangeTab={setRightTab}
             transcript={sim.transcript} skippedOrders={sim.skippedOrders} filters={sim.filters}
             onUpdateFilters={(next) => sim.updateDriverState(next, sim.passengerInCar)}
@@ -38,17 +48,27 @@ export function DriverApp({ panelOpen, onTogglePanel }: { panelOpen: boolean; on
             onSendText={sim.sendDriverText} onTogglePassenger={() => sim.updateDriverState(sim.filters, !sim.passengerInCar)}
             onToggleSound={() => sim.setSoundEnabled((enabled) => !enabled)}
             onToggleProcessLocally={() => sim.setProcessLocally((enabled) => !enabled)}
-            mobileHidden={false} />
+            mobileHidden={false} />} />
         )}
       </div>
       <BottomNav activeView={view} isListening={sim.isListening} onSelectView={(next) => {
         setSelectedOrderId(null);
         setView(next);
       }} />
-      {notification && <SmartNotificationOverlay notification={notification} currentMs={sim.currentMs}
+      {demoNotification?.order && <BuddeeRecommendation key={`notification-${demoNotification.order_id}-${demoNotification.sentTsMs}`}
+        order={{ ...demoNotification.order, passenger_price: demoNotification.price, recommended_price: null, pickup_m: demoNotification.pickup_m }}
+        demo countdown={{ remainingMs: Math.max(0, demoNotification.expiresAtMs - sim.currentMs), totalMs: demoNotification.ttlSeconds * 1000 }}
+        onClose={sim.dismissNotification} onCommand={(text) => sim.sendDriverText(text, undefined, demoNotification.order_id)} />}
+      {notification && !demoNotification && <SmartNotificationOverlay notification={notification} currentMs={sim.currentMs}
         onAction={(text) => sim.sendDriverText(text, undefined, notification.order_id)}
         onDismiss={sim.dismissNotification} />}
-      {selectedOrder && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrderId(null)}
+      {!notification && selectedRecommendation && <BuddeeRecommendation key={selectedRecommendation.order_id}
+        order={selectedRecommendation} demo={sim.assistantMode === 'mock'} onClose={() => setSelectedOrderId(null)}
+        onCommand={(text) => {
+          sim.sendDriverText(text, undefined, selectedRecommendation.order_id);
+          setSelectedOrderId(null);
+        }} />}
+      {!notification && selectedOrder && !selectedRecommendation && <OrderDetailModal order={selectedOrder} onClose={() => setSelectedOrderId(null)}
         onAccept={() => sim.sendDriverText('бери', undefined, selectedOrder.order_id)}
         onBid={(bid) => sim.sendDriverText(`ставь ${bid}`, undefined, selectedOrder.order_id)}
         onSkip={() => sim.sendDriverText('пропусти', undefined, selectedOrder.order_id)} />}

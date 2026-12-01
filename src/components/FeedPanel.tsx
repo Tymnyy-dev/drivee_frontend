@@ -12,6 +12,8 @@ interface FeedPanelProps {
   decisionsByOrder: Record<number, DriverDecision>;
   skippedIds: Set<number>;
   filters: DriverFilters;
+  recommendedIds?: ReadonlySet<number>;
+  demoRecommendations?: boolean;
   onSelectOrder: (order: OrderSnapshot) => void;
   mobileHidden: boolean;
 }
@@ -25,6 +27,8 @@ export function FeedPanel({
   decisionsByOrder,
   skippedIds,
   filters,
+  recommendedIds,
+  demoRecommendations,
   onSelectOrder,
   mobileHidden,
 }: FeedPanelProps) {
@@ -86,6 +90,7 @@ export function FeedPanel({
               const decision = decisionsByOrder[order.order_id];
               const isSkipped = skippedIds.has(order.order_id) || decision?.decision === 'skip';
               const isTaken = decision?.decision === 'accept' || decision?.decision === 'bid';
+              const isRecommended = recommendedIds?.has(order.order_id) && !decision && !isSkipped;
 
               return (
                 <BlurFade key={order.order_id} delay={Math.min(visibleOrders.indexOf(order) * 0.035, 0.2)}>
@@ -94,7 +99,7 @@ export function FeedPanel({
                   type="button"
                   className={`feed-row ${isTaken ? 'accepted' : ''} ${
                     isSkipped && !isTaken ? 'skipped' : ''
-                  }`}
+                  }${isRecommended ? ' feed-row-buddee' : ''}`}
                   onClick={() => onSelectOrder(order)}
                 >
                   <div className="zone-avatar-col">
@@ -114,6 +119,7 @@ export function FeedPanel({
                       Маршрут {formatDistanceMeters(order.trip_distance_m)} ·{' '}
                       {formatDurationSeconds(order.trip_duration_s)}
                     </div>
+                    {isRecommended && <strong className="buddee-feed-label">{demoRecommendations ? 'Выгодно · демо Buddee' : 'Рекомендация Buddee'}</strong>}
 
                     <div className="feed-price-line">
                       <span className="feed-price">
@@ -130,9 +136,9 @@ export function FeedPanel({
                       {decision && (
                         <span className="ribbon-tag green">
                           {decision.decision === 'accept'
-                            ? 'Взят'
+                            ? 'Решение принять'
                             : decision.decision === 'bid'
-                            ? `Ставка ${decision.bid ?? ''} ₽`
+                            ? `Решение поставить ${decision.bid ?? ''} ₽`
                             : 'Пропущен'}
                         </span>
                       )}

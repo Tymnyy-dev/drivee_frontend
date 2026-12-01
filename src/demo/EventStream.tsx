@@ -24,7 +24,7 @@ export function EventStream() {
       key: `simulation-${index}`, ts: event.ts, source: 'Смена', text: describeEvent(event),
     })),
     ...transcript.map((item) => ({
-      key: item.id, ts: item.ts, source: item.speaker === 'driver' ? 'Водитель' : 'Budee', text: item.text,
+      key: item.id, ts: item.ts, source: item.speaker === 'driver' ? 'Водитель' : 'Buddee', text: item.text,
     })),
   ].sort((a, b) => a.ts.localeCompare(b.ts)), [simulationEvents, transcript]);
 

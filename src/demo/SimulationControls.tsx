@@ -60,7 +60,7 @@ export function SimulationControls() {
         </div>
       </section>
       <section>
-        <h2>Budee</h2>
+        <h2>Buddee</h2>
         <label className="demo-field">
           Режим
           <select value={sim.assistantMode} onChange={(event) => sim.setAssistantMode(event.target.value as AssistantMode)}>

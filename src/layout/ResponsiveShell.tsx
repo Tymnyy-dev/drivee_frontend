@@ -10,7 +10,7 @@ export function ResponsiveShell() {
   return (
     <div className="budee-shell">
       <aside className="demo-controls">
-        <h1>Budee<span>Симулятор смены</span></h1>
+        <h1>Buddee<span>Симулятор смены</span></h1>
         <SimulationControls />
       </aside>
       <PhoneFrame>

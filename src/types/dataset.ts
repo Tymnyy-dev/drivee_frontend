@@ -13,6 +13,7 @@ export interface FeedSnapshotRow {
   radius_m: number;
   order_ids: number[];
   pickup_m: number[];
+  pickup_duration_s?: (number | null)[];
 }
 
 export interface SmartNotificationRow {
@@ -23,6 +24,7 @@ export interface SmartNotificationRow {
   driver_zone: number | null;
   price: number;
   pickup_m: number;
+  pickup_duration_s?: number | null;
   wave: number;
 }
 

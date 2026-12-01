@@ -143,6 +143,7 @@ export function parseCsvBundle(
         radius_m: parseOptionalInt(r.radius_m) ?? 0,
         order_ids: orderIds,
         pickup_m: pickupM,
+        pickup_duration_s: r.pickup_duration_s?.split(';').map(parseOptionalInt),
       };
     })
     .filter((item): item is FeedSnapshotRow => item !== null);
@@ -161,6 +162,7 @@ export function parseCsvBundle(
         driver_zone: parseOptionalInt(r.driver_zone),
         price: parseRequiredInt(r.price, 'price', 'smart_notifications.csv'),
         pickup_m: parseRequiredInt(r.pickup_m, 'pickup_m', 'smart_notifications.csv'),
+        pickup_duration_s: parseOptionalInt(r.pickup_duration_s ?? ''),
         wave: parseOptionalInt(r.wave) ?? 1,
       };
     })

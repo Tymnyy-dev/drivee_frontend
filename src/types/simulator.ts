@@ -81,6 +81,7 @@ export interface DriverDecision {
 }
 
 export type AssistantBusEvent =
+  | { type: 'shift_end'; event_id: string; ts: string }
   | {
       type: 'shift_start';
       event_id: string;

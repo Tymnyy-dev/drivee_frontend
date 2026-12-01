@@ -5,6 +5,7 @@ node_modules/
 # Build outputs
 dist/
 dist-ssr/
+coverage/
 *.local
 *.tsbuildinfo
 
@@ -18,6 +19,15 @@ venv/
 .env
 .env.*
 !.env.example
+.envrc
+.npmrc.local
+*.key
+*.pem
+*.p12
+*.pfx
+credentials.json
+service-account.json
+secrets.local.json
 
 # Hackathon datasets & generated shift slices / logs (never commit large CSVs)
 *.csv
@@ -27,7 +37,26 @@ shifts_sample/
 
 # Local reports and design references
 /AI/
-/docs/
+/.codex/
+/.chatgpt/
+/.claude/
+/.gemini/
+/AGENTS.local.md
+/CLAUDE.local.md
+/GEMINI.md
+/chatgpt-export/
+/codex-export/
+/docs/references/budee-desktop-1440x900.png
+/docs/references/budee-mobile-390x844.png
+/docs/references/main_screen_empty
+/docs/references/нижний навбар пример.png
+
+# Logs, caches and temporary files
+*.log
+*.tmp
+*.swp
+.cache/
+.vite/
 
 # Editor & OS
 .vscode/*
@@ -35,5 +64,6 @@ shifts_sample/
 .idea/
 .DS_Store
 Thumbs.db
-
-GEMINI.md
+Desktop.ini
+*.suo
+*.user

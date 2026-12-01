@@ -6,7 +6,7 @@ const tabs = [
   { view: 'orders', label: 'Заказы', asset: 'orders' },
   { view: 'priority', label: 'Приоритет', asset: 'priority' },
   { view: 'payment', label: 'Оплата', asset: 'payment' },
-  { view: 'ai', label: 'ИИ-помощник', asset: 'budee' },
+  { view: 'ai', label: 'Buddee', asset: 'budee' },
 ] as const;
 
 interface BottomNavProps {
@@ -21,7 +21,7 @@ export function BottomNav({ activeView, isListening, onSelectView }: BottomNavPr
       {tabs.map(({ view, label, asset }) => (
         <button key={view} className={`driver-tab driver-tab-${asset}`}
           aria-current={activeView === view ? 'page' : undefined}
-          aria-label={view === 'ai' && isListening ? 'ИИ-помощник слушает' : label}
+          aria-label={view === 'ai' && isListening ? 'Buddee слушает' : label}
           onClick={() => onSelectView(view)}>
           <span className="driver-tab-icon" aria-hidden="true"
             style={{ '--drivee-icon': `url("/drivee/${asset}.svg")` } as CSSProperties} />

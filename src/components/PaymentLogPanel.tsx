@@ -46,7 +46,7 @@ export function PaymentLogPanel({
             </div>
           </div>
           <div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Откликов / ставок</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Решений об отклике</div>
             <div className="summary-value">
               <NumberTicker value={taken.length} /> <span>({estimatedSum.toLocaleString('ru-RU')} ₽)</span>
             </div>
@@ -69,7 +69,7 @@ export function PaymentLogPanel({
 
         {decisions.length === 0 ? (
           <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Пока не было принятых заказов или ставок в этой смене.
+            Пока нет решений по заказам.
           </div>
         ) : (
           decisions.map((item) => (
@@ -94,9 +94,9 @@ export function PaymentLogPanel({
               </div>
               <span className="badge badge-accent">
                 {item.decision === 'accept'
-                  ? `Принят ${item.bid ?? ''} ₽`
+                  ? `Решение принять ${item.bid ?? ''} ₽`
                   : item.decision === 'bid'
-                  ? `Ставка ${item.bid ?? ''} ₽`
+                  ? `Решение поставить ${item.bid ?? ''} ₽`
                   : 'Пропущен'}
               </span>
             </div>

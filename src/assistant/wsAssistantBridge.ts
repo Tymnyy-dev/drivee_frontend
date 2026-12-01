@@ -1,79 +1,63 @@
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
-import type { ClientWsMessage, ServerWsMessage } from '../types/ws';
+import type { ClientWsMessage, DriverEconomics, ServerWsMessage } from '../types/ws';
 
 export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-interface WsBridgeCallbacks {
-  onStatusChange?: (status: WsConnectionStatus, detail?: string) => void;
-  onSttPartial?: (text: string) => void;
-}
+type Snapshot<T extends ClientWsMessage['type']> = Extract<ClientWsMessage, { type: T }>;
 
-/**
- * WebSocket adapter matching docs/ws-contract.md for Node.js + Vosk + Piper backend.
- */
 export class WsAssistantBridge implements AssistantPlugin {
-  readonly name = 'WebSocket Backend (Node.js + Vosk + Piper)';
-
+  readonly name = 'Buddee Backend';
   private ws: WebSocket | null = null;
   private api: AssistantApi | null = null;
-  private callbacks: WsBridgeCallbacks;
-  private awaitingAudioPayload: Extract<ServerWsMessage, { type: 'assistant_message' }> | null =
-    null;
-  private awaitingAudioTimer: number | null = null;
+  private shift: Snapshot<'shift_start'> | null = null;
+  private feed: Snapshot<'feed_update'> | null = null;
+  private notification: Snapshot<'notification'> | null = null;
+  private shiftGeneration = 0;
+  private decisions = new Set<number>();
 
-  constructor(callbacks: WsBridgeCallbacks = {}) {
-    this.callbacks = callbacks;
-  }
+  constructor(
+    private readonly onStatus: (status: WsConnectionStatus, detail?: string) => void,
+    private readonly onError: (detail: string) => void,
+    private readonly economics?: DriverEconomics,
+  ) {}
 
-  setApi(api: AssistantApi): void {
-    this.api = api;
-  }
-
-  connect(url: string): void {
+  connect(url: string, currentTs: () => string): void {
     this.disconnect();
-    this.callbacks.onStatusChange?.('connecting');
-
+    this.onStatus('connecting');
     try {
       const ws = new WebSocket(url);
-      ws.binaryType = 'arraybuffer';
       this.ws = ws;
-
       ws.onopen = () => {
-        this.callbacks.onStatusChange?.('connected');
+        if (this.ws !== ws) return;
+        this.onStatus('connected');
+        if (!this.shift) return;
+        const ts = currentTs();
+        this.send({ ...this.shift, ts });
+        if (this.feed) this.send({ ...this.feed, ts });
+        // Keep the original notification timestamp so reconnect cannot extend its TTL.
+        if (this.notification) this.send(this.notification);
       };
-
       ws.onclose = () => {
-        this.flushPendingAudioWithoutBinary();
+        if (this.ws !== ws) return;
         this.ws = null;
-        this.callbacks.onStatusChange?.('disconnected');
+        this.onStatus('disconnected', 'Связь потеряна. Подключитесь снова и продолжите смену.');
       };
-
       ws.onerror = () => {
-        this.callbacks.onStatusChange?.('error', 'Ошибка WebSocket-соединения');
+        if (this.ws === ws) this.onError('Ошибка подключения к Buddee');
       };
-
-      ws.onmessage = (event) => {
-        if (event.data instanceof ArrayBuffer) {
-          this.handleBinaryFrame(event.data);
-          return;
-        }
-        if (typeof event.data === 'string') {
-          this.handleJsonFrame(event.data);
-        }
+      ws.onmessage = ({ data }) => {
+        if (this.ws === ws && typeof data === 'string') this.receive(data);
       };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Некорректный адрес WebSocket';
-      this.callbacks.onStatusChange?.('error', msg);
+    } catch {
+      this.onStatus('error', 'Некорректный адрес WebSocket');
     }
   }
 
   disconnect(): void {
-    this.flushPendingAudioWithoutBinary();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-    this.callbacks.onStatusChange?.('disconnected');
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+    this.onStatus('disconnected');
   }
 
   isConnected(): boolean {
@@ -81,217 +65,109 @@ export class WsAssistantBridge implements AssistantPlugin {
   }
 
   reset(): void {
-    this.flushPendingAudioWithoutBinary();
+    this.shift = null;
+    this.feed = null;
+    this.notification = null;
+    this.decisions.clear();
   }
 
   onEvent(event: AssistantBusEvent, api: AssistantApi): void {
     this.api = api;
-    if (!this.isConnected()) return;
-
-    const message = this.toWsMessage(event);
-    if (message) {
-      this.sendJson(message);
-    }
-  }
-
-  sendJson(msg: ClientWsMessage): void {
-    if (!this.isConnected()) return;
-    this.ws!.send(JSON.stringify(msg));
-  }
-
-  sendPcmChunk(chunk: ArrayBuffer): void {
-    if (!this.isConnected()) return;
-    this.ws!.send(chunk);
-  }
-
-  private toWsMessage(event: AssistantBusEvent): ClientWsMessage | null {
-    switch (event.type) {
+    const { type, event_id, ts } = event;
+    const envelope = { event_id, ts };
+    switch (type) {
       case 'shift_start':
-        return {
-          type: 'shift_start',
-          event_id: event.event_id,
-          ts: event.ts,
-          payload: {
-            shift_id: event.shift_id,
-            driver_id: event.driver_id,
-            driver_zone: event.driver_zone,
-            passenger_in_car: event.passenger_in_car,
-            filters: event.filters,
-          },
-        };
+        this.reset();
+        this.shiftGeneration += 1;
+        this.shift = { ...envelope, type, payload: {
+          shift_id: event.shift_id, driver_id: event.driver_id, driver_zone: event.driver_zone,
+          filters: event.filters, passenger_in_car: event.passenger_in_car, economics: this.economics,
+        } };
+        this.send(this.shift);
+        break;
+      case 'shift_end':
+        if (this.shift) this.send({ ...envelope, type, payload: {} });
+        this.reset();
+        break;
       case 'feed_update':
-        return {
-          type: 'feed_update',
-          event_id: event.event_id,
-          ts: event.ts,
-          payload: {
-            driver_zone: event.driver_zone,
-            radius_m: event.radius_m,
-            orders: event.orders,
-            added_order_ids: event.added_order_ids,
-            removed_order_ids: event.removed_order_ids,
-          },
-        };
-      case 'notification':
-        return {
-          type: 'notification',
-          event_id: event.event_id,
-          ts: event.ts,
-          payload: {
-            order_id: event.order_id,
-            driver_zone: event.driver_zone,
-            price: event.price,
-            pickup_m: event.pickup_m,
-            wave: event.wave,
-            ttl_s: event.ttl_s,
-            order: event.order
-              ? {
-                  from_zone: event.order.from_zone,
-                  to_zone: event.order.to_zone,
-                  trip_distance_m: event.order.trip_distance_m,
-                  trip_duration_s: event.order.trip_duration_s,
-                  passenger_price: event.order.passenger_price,
-                  recommended_price: event.order.recommended_price,
-                  created_ts: event.order.created_ts,
-                }
-              : null,
-          },
-        };
+        this.feed = { ...envelope, type, payload: {
+          driver_zone: event.driver_zone, radius_m: event.radius_m,
+          orders: event.orders.filter(order => !this.decisions.has(order.order_id)),
+          added_order_ids: event.added_order_ids, removed_order_ids: event.removed_order_ids,
+        } };
+        this.send(this.feed);
+        break;
+      case 'notification': {
+        if (this.decisions.has(event.order_id)) break;
+        const { order_id, driver_zone, price, pickup_m, wave, ttl_s, order } = event;
+        this.notification = { ...envelope, type, payload: { order_id, driver_zone, price, pickup_m, wave, ttl_s, order } };
+        this.send(this.notification);
+        break;
+      }
       case 'notification_expired':
-        return {
-          type: 'notification_expired',
-          event_id: event.event_id,
-          ts: event.ts,
-          payload: { order_id: event.order_id },
-        };
-      case 'driver_utterance':
-        return {
-          type: 'driver_utterance',
-          event_id: event.event_id,
-          ts: event.ts,
-          real_ts: event.real_ts,
-          payload: {
-            text: event.text,
-            active_notification_order_id: event.order_id ?? event.active_notification_order_id,
-            last_announced_order_id: event.order_id ?? event.last_announced_order_id,
-          },
-        };
-      case 'driver_state_changed':
-        return {
-          type: 'driver_state_changed',
-          event_id: event.event_id,
-          ts: event.ts,
-          payload: {
-            passenger_in_car: event.passenger_in_car,
-            filters: event.filters,
-          },
-        };
-      case 'order_added':
-      case 'order_removed':
-        // Already batched inside feed_update per ws-contract.md
-        return null;
+        if (this.notification?.payload.order_id === event.order_id) this.notification = null;
+        this.send({ ...envelope, type, payload: { order_id: event.order_id } });
+        break;
+      case 'driver_state_changed': {
+        const { passenger_in_car, filters } = event;
+        if (this.shift) Object.assign(this.shift.payload, { passenger_in_car, filters });
+        this.send({ ...envelope, type, payload: { passenger_in_car, filters } });
+        break;
+      }
+      case 'driver_utterance': {
+        if (!this.shift || !this.isConnected()) {
+          this.onError('Команда не отправлена. Подключитесь к Buddee и запустите смену.');
+          break;
+        }
+        const { order_id, text, real_ts, active_notification_order_id, last_announced_order_id } = event;
+        this.send({ ...envelope, type, real_ts, payload: {
+          text: order_id == null ? text : `${text} заказ ${order_id}`,
+          active_notification_order_id, last_announced_order_id,
+        } });
+        break;
+      }
     }
   }
 
-  private handleJsonFrame(raw: string): void {
-    let msg: ServerWsMessage;
+  private send(message: ClientWsMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      const event_id = `${this.shiftGeneration}:${message.event_id}`;
+      this.ws.send(JSON.stringify({ ...message, event_id }));
+    }
+  }
+
+  private receive(raw: string): void {
     try {
-      msg = JSON.parse(raw) as ServerWsMessage;
+      const msg = JSON.parse(raw) as ServerWsMessage;
+      if (msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`)) return;
+      const api = this.api;
+      if (!api) return;
+      switch (msg.type) {
+        case 'assistant_message':
+          api.say({ ...msg.payload, ts: msg.ts });
+          break;
+        case 'orders_skipped':
+          api.markSkipped(msg.payload.items, msg.ts);
+          break;
+        case 'state_sync': {
+          const { driver_decision, filters, passenger_in_car } = msg.payload;
+          if (this.shift && filters) this.shift.payload.filters = filters;
+          if (this.shift && passenger_in_car !== undefined) this.shift.payload.passenger_in_car = passenger_in_car;
+          if (driver_decision) {
+            const { order_id } = driver_decision;
+            this.decisions.add(order_id);
+            if (this.feed) this.feed.payload.orders = this.feed.payload.orders.filter(order => order.order_id !== order_id);
+            if (this.notification?.payload.order_id === order_id) this.notification = null;
+          }
+          api.syncState(msg.payload);
+          break;
+        }
+        case 'error':
+          this.onError(`${msg.payload.code}: ${msg.payload.message}`);
+          break;
+      }
     } catch {
-      return;
-    }
-
-    const api = this.api;
-    if (!api) return;
-
-    switch (msg.type) {
-      case 'stt_partial':
-        this.callbacks.onSttPartial?.(msg.payload.text);
-        break;
-
-      case 'stt_final':
-        this.callbacks.onSttPartial?.('');
-        if (msg.payload.text.trim()) {
-          api.recordDriverTranscript?.({
-            text: msg.payload.text.trim(),
-            ts: msg.ts,
-            real_ts: msg.real_ts,
-          });
-        }
-        break;
-
-      case 'assistant_message':
-        this.flushPendingAudioWithoutBinary();
-        if (msg.payload.speak && msg.payload.has_audio) {
-          this.awaitingAudioPayload = msg;
-          this.awaitingAudioTimer = window.setTimeout(() => {
-            this.flushPendingAudioWithoutBinary();
-          }, 2000);
-        } else {
-          api.say({
-            action: msg.payload.action,
-            order_id: msg.payload.order_id,
-            bid: msg.payload.bid,
-            text: msg.payload.text,
-            speak: msg.payload.speak,
-            ts: msg.ts,
-          });
-        }
-        break;
-
-      case 'orders_skipped':
-        api.markSkipped(msg.payload.items, msg.ts);
-        break;
-
-      case 'state_sync':
-        api.syncState({
-          filters: msg.payload.filters,
-          passenger_in_car: msg.payload.passenger_in_car,
-          driver_decision: msg.payload.driver_decision,
-        });
-        break;
-
-      case 'error':
-        this.callbacks.onStatusChange?.('error', `${msg.payload.code}: ${msg.payload.message}`);
-        break;
-    }
-  }
-
-  private handleBinaryFrame(buffer: ArrayBuffer): void {
-    if (!this.awaitingAudioPayload || !this.api) return;
-    if (this.awaitingAudioTimer !== null) {
-      clearTimeout(this.awaitingAudioTimer);
-      this.awaitingAudioTimer = null;
-    }
-    const msg = this.awaitingAudioPayload;
-    this.awaitingAudioPayload = null;
-    this.api.say({
-      action: msg.payload.action,
-      order_id: msg.payload.order_id,
-      bid: msg.payload.bid,
-      text: msg.payload.text,
-      speak: msg.payload.speak,
-      ts: msg.ts,
-      audioBuffer: buffer,
-    });
-  }
-
-  private flushPendingAudioWithoutBinary(): void {
-    if (this.awaitingAudioTimer !== null) {
-      clearTimeout(this.awaitingAudioTimer);
-      this.awaitingAudioTimer = null;
-    }
-    if (this.awaitingAudioPayload && this.api) {
-      const msg = this.awaitingAudioPayload;
-      this.awaitingAudioPayload = null;
-      this.api.say({
-        action: msg.payload.action,
-        order_id: msg.payload.order_id,
-        bid: msg.payload.bid,
-        text: msg.payload.text,
-        speak: msg.payload.speak,
-        ts: msg.ts,
-      });
+      this.onError('Некорректное сообщение от Buddee');
     }
   }
 }

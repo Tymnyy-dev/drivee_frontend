@@ -8,9 +8,18 @@ export interface DriverFilters {
   excluded_zones: number[];
 }
 
+export interface DriverEconomics {
+  commissionRate: number;
+  costPerKm: number;
+  targetHourlyIncome: number;
+  additionalCosts: number;
+  roundingStep?: number;
+}
+
 export interface OrderSnapshot {
   order_id: number;
   pickup_m: number;
+  pickup_duration_s?: number | null;
   from_zone: number | null;
   to_zone: number | null;
   trip_distance_m: number | null;
@@ -27,6 +36,7 @@ export type ClientWsMessage =
       ts: string;
       payload: {
         shift_id: number;
+        economics?: DriverEconomics;
         driver_id: number;
         driver_zone: number | null;
         passenger_in_car: boolean;

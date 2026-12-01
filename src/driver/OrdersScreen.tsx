@@ -6,12 +6,13 @@ import type { OrderSnapshot } from '../types/ws';
 const categories = ['Все', 'Город', 'Курьер', 'Корп заказ'];
 
 interface OrdersScreenProps {
+  recommendedIds: ReadonlySet<number>;
   panelOpen: boolean;
   onTogglePanel: () => void;
   onSelectOrder: (order: OrderSnapshot) => void;
 }
 
-export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder }: OrdersScreenProps) {
+export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder, recommendedIds }: OrdersScreenProps) {
   const sim = useSimulator();
   const [category, setCategory] = useState(categories[0]);
 
@@ -40,6 +41,7 @@ export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder }: Orders
       {sim.feedOrders.length > 0 && (
         <div className="driver-feed">
           <FeedPanel driverZone={sim.driverZone} radiusM={sim.radiusM} orders={sim.feedOrders}
+            recommendedIds={recommendedIds} demoRecommendations={sim.assistantMode === 'mock'}
             decisionsByOrder={sim.decisionsByOrder} skippedIds={new Set(sim.skippedOrders.map((item) => item.order_id))}
             filters={sim.filters} onSelectOrder={onSelectOrder} mobileHidden={false} />
         </div>
