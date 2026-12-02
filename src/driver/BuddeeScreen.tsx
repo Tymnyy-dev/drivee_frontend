@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, Mic, Settings2 } from 'lucide-react';
+import { getMockFilterReason } from '../assistant/mockAssistant';
 import { formatDistanceMeters, formatVirtualTs } from '../core/time';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import type { OrderSnapshot } from '../types/ws';
@@ -14,7 +15,9 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
   if (sim.assistantMode === 'ws') {
     return new Set(sim.feedOrders.filter((order) => order.recommended_price != null).map((order) => order.order_id));
   }
-  return new Set(Object.keys(sim.recommendations).map(Number));
+  return new Set(sim.feedOrders
+    .filter(order => Object.hasOwn(sim.recommendations, order.order_id) && !getMockFilterReason(order, sim.filters))
+    .map(order => order.order_id));
 }
 
 export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {

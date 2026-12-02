@@ -7,6 +7,7 @@ function describeEvent(event: AssistantBusEvent) {
     case 'shift_start': return event.event_id.startsWith('seek_init_')
       ? `Состояние смены #${event.shift_id} после перемотки`
       : `Начало смены #${event.shift_id}`;
+    case 'shift_end': return 'Смена завершена';
     case 'feed_update': return `Снимок ленты · заказов: ${event.orders.length}`;
     case 'order_added': return `Появился заказ #${event.order.order_id}`;
     case 'order_removed': return `Заказ #${event.order_id} ушёл из ленты`;

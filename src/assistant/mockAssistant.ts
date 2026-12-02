@@ -12,6 +12,24 @@ function formatShortOrderLine(order: OrderSnapshot, pickupM: number | null): str
   return `${toPart}, ${pickup}, ${pricePart}`.trim();
 }
 
+export function getMockFilterReason(
+  order: OrderSnapshot,
+  filters: DriverFilters,
+  price = order.passenger_price,
+  pickupM = order.pickup_m,
+): string | null {
+  if (filters.min_price != null && price != null && price < filters.min_price) {
+    return `Цена ${formatPriceRub(price)} ниже порога ${filters.min_price} ₽`;
+  }
+  if (filters.max_pickup_m != null && pickupM != null && pickupM > filters.max_pickup_m) {
+    return `Подача ${(pickupM / 1000).toFixed(1)} км > ${(filters.max_pickup_m / 1000).toFixed(1)} км`;
+  }
+  if (order.to_zone != null && filters.excluded_zones.includes(order.to_zone)) {
+    return `Зона назначения ${order.to_zone} исключена`;
+  }
+  return null;
+}
+
 export class MockAssistant implements AssistantPlugin {
   readonly name = 'MockAssistant (локальный демо-помощник)';
 
@@ -87,7 +105,7 @@ export class MockAssistant implements AssistantPlugin {
         };
         this.lastOrdersById.set(event.order_id, orderSnapshot);
 
-        const skipReason = this.checkFilterReason(orderSnapshot, event.price, event.pickup_m);
+        const skipReason = getMockFilterReason(orderSnapshot, this.filters, event.price, event.pickup_m);
         if (skipReason) {
           api.markSkipped([{ order_id: event.order_id, reason: skipReason }], event.ts);
           return;
@@ -140,7 +158,7 @@ export class MockAssistant implements AssistantPlugin {
 
     for (const order of event.orders) {
       this.lastOrdersById.set(order.order_id, order);
-      const reason = this.checkFilterReason(order, order.passenger_price, order.pickup_m);
+      const reason = getMockFilterReason(order, this.filters);
       if (reason) {
         skipped.push({ order_id: order.order_id, reason });
         continue;
@@ -177,25 +195,6 @@ export class MockAssistant implements AssistantPlugin {
     }
   }
 
-  private checkFilterReason(
-    order: OrderSnapshot,
-    price: number | null,
-    pickupM: number | null
-  ): string | null {
-    if (this.filters.min_price != null && price != null && price < this.filters.min_price) {
-      return `Цена ${formatPriceRub(price)} ниже порога ${this.filters.min_price} ₽`;
-    }
-    if (this.filters.max_pickup_m != null && pickupM != null && pickupM > this.filters.max_pickup_m) {
-      return `Подача ${(pickupM / 1000).toFixed(1)} км > ${(
-        this.filters.max_pickup_m / 1000
-      ).toFixed(1)} км`;
-    }
-    if (order.to_zone != null && this.filters.excluded_zones.includes(order.to_zone)) {
-      return `Зона назначения ${order.to_zone} исключена`;
-    }
-    return null;
-  }
-
   private handleDriverCommand(
     rawText: string,
     ts: string,
@@ -203,6 +202,20 @@ export class MockAssistant implements AssistantPlugin {
     activeNotifId: number | null
   ): void {
     const text = rawText.trim().toLowerCase();
+    const zoneCommand = /^(исключи зону|не предлагай заказы в зону|верни зону)(?:\s+(.*)|$)/.exec(
+      text.replace(/\s+/g, ' '),
+    );
+    if (zoneCommand) {
+      const [, command, argument] = zoneCommand;
+      const digits = /^(\d+)[.!?]?$/.exec(argument ?? '');
+      const zone = digits ? Number(digits[1]) : NaN;
+      const reply = Number.isSafeInteger(zone)
+        ? this.updateExcludedZone(zone, command !== 'верни зону', api)
+        : 'Укажите номер зоны целым неотрицательным числом';
+      api.say({ action: 'info', text: reply, speak: !this.passengerInCar, ts });
+      return;
+    }
+
     const targetOrderId = activeNotifId ?? this.activeNotificationId ?? this.lastAnnouncedId;
 
     const bidMatch = text.match(/(?:ставь|ставка|предложи)\s+(\d+)/);
@@ -307,9 +320,24 @@ export class MockAssistant implements AssistantPlugin {
 
     api.say({
       action: 'info',
-      text: 'Команда принята',
+      text: 'Команда не распознана',
       speak: !this.passengerInCar,
       ts,
     });
+  }
+
+  private updateExcludedZone(zone: number, exclude: boolean, api: AssistantApi): string {
+    const { excluded_zones } = this.filters;
+    const isExcluded = excluded_zones.includes(zone);
+    if (exclude && isExcluded) return `Зона назначения ${zone} уже исключена`;
+    if (!exclude && !isExcluded) return `Зона назначения ${zone} не была исключена`;
+    if (exclude && excluded_zones.length >= 100) return 'Можно исключить не более 100 зон';
+
+    this.filters = {
+      ...this.filters,
+      excluded_zones: exclude ? [...excluded_zones, zone] : excluded_zones.filter(value => value !== zone),
+    };
+    api.syncState({ filters: this.filters });
+    return exclude ? `Зона назначения ${zone} исключена` : `Зона назначения ${zone} снова доступна`;
   }
 }

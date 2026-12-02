@@ -36,6 +36,10 @@ shifts_sample/
 !public/sample-shift/*.csv
 
 # Local reports and design references
+/docs/demo-data-preparation.md
+/docs/customer-data-browser-test.md
+/docs/browser-fixes-report.md
+/docs/data-audit.md
 /AI/
 /.codex/
 /.chatgpt/

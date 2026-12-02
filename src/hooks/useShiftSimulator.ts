@@ -583,10 +583,12 @@ export function useShiftSimulator() {
   const seekTo = useCallback(
     (targetMs: number) => {
       if (!timeline || !dataset) return;
+      const clamped = Math.max(timeline.startMs, Math.min(timeline.endMs, targetMs));
+      if (clamped === timeline.endMs && currentMsRef.current === clamped) return;
+
       speechOutRef.current.stopAll();
       voiceInputRef.current?.cancel();
 
-      const clamped = Math.max(timeline.startMs, Math.min(timeline.endMs, targetMs));
       prevOrderIdsRef.current = [];
       ordersByIdRef.current.clear();
       setFeedOrders([]);

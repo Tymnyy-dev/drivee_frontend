@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getMockFilterReason } from '../assistant/mockAssistant';
 import { FeedPanel } from '../components/FeedPanel';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import type { OrderSnapshot } from '../types/ws';
@@ -15,6 +16,11 @@ interface OrdersScreenProps {
 export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder, recommendedIds }: OrdersScreenProps) {
   const sim = useSimulator();
   const [category, setCategory] = useState(categories[0]);
+  const skippedIds = sim.assistantMode === 'mock'
+    ? new Set(sim.feedOrders
+      .filter(order => sim.decisionsByOrder[order.order_id]?.decision === 'skip' || getMockFilterReason(order, sim.filters))
+      .map(order => order.order_id))
+    : new Set(sim.skippedOrders.map(item => item.order_id));
 
   return (
     <div className="driver-orders">
@@ -42,7 +48,7 @@ export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder, recommen
         <div className="driver-feed">
           <FeedPanel driverZone={sim.driverZone} radiusM={sim.radiusM} orders={sim.feedOrders}
             recommendedIds={recommendedIds} demoRecommendations={sim.assistantMode === 'mock'}
-            decisionsByOrder={sim.decisionsByOrder} skippedIds={new Set(sim.skippedOrders.map((item) => item.order_id))}
+            decisionsByOrder={sim.decisionsByOrder} skippedIds={skippedIds}
             filters={sim.filters} onSelectOrder={onSelectOrder} mobileHidden={false} />
         </div>
       )}
