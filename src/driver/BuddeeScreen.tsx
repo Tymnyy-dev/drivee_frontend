@@ -91,7 +91,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
       </div>
       <footer className="buddee-footer">
         {sim.voiceError && <p role="alert">{sim.voiceError}</p>}
-        {sim.voiceStatus === 'preparing' && <p role="status">Загрузка модели Vosk…</p>}
+        {sim.voiceStatus === 'preparing' && <p role="status">Подготовка Vosk и Piper…</p>}
         {sim.voiceStatus === 'ready' && <p role="status">Голос готов</p>}
         {sim.voiceStatus === 'requesting' && <p role="status">Ожидание разрешения микрофона…</p>}
         {sim.voiceStatus === 'processing' && <p role="status">Обработка речи…</p>}

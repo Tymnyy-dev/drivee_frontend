@@ -222,7 +222,7 @@ export class VoskVoiceInput implements VoiceInput {
     this.release(session);
     if (text) {
       performance.measure('buddee.vosk.finalToCommand', { start: resultAt, end: performance.now(), detail });
-      this.callbacks.onFinalText?.(text, formatRealTs());
+      this.callbacks.onFinalText?.(text, formatRealTs(), { speechEnd: session.lastSpeechAt, final: resultAt });
     }
   }
 

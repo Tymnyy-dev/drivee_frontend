@@ -210,10 +210,10 @@ it('deduplicates identical normalized replies and accepts changed bids and disti
   } });
   socket.reply({ ...assistantMessage, payload: { ...assistantMessage.payload, bid: null } });
   expect(api.say.mock.calls.map(([input]) => input)).toEqual([
-    { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендация', speak: false, ts },
-    { action: 'recommend', order_id: 1, bid: 251.5, text: 'Рекомендация', speak: false, ts },
-    { action: 'new_action', order_id: null, bid: null, text: 'Справка', speak: false, ts },
-    { action: 'recommend', order_id: 1, bid: null, text: 'Рекомендация', speak: false, ts },
+    { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендация', speak: false, ts, replyToEventId: 'event' },
+    { action: 'recommend', order_id: 1, bid: 251.5, text: 'Рекомендация', speak: false, ts, replyToEventId: 'event' },
+    { action: 'new_action', order_id: null, bid: null, text: 'Справка', speak: false, ts, replyToEventId: 'event' },
+    { action: 'recommend', order_id: 1, bid: null, text: 'Рекомендация', speak: false, ts, replyToEventId: 'event' },
   ]);
 });
 

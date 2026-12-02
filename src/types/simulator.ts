@@ -157,7 +157,7 @@ export interface AssistantSayInput {
   text: string;
   speak?: boolean;
   ts?: string;
-  audioBuffer?: ArrayBuffer;
+  replyToEventId?: string;
 }
 
 export interface AssistantApi {

@@ -45,6 +45,9 @@ shifts_sample/
 /docs/voice-pipeline-audit.md
 /docs/vosk-integration-report.md
 /docs/vosk-optimization-report.md
+/docs/piper-integration-report.md
+/public/piper/assets/
+/scripts/.piper-downloads/
 /public/voice-models/vosk-model-small-ru-0.22.tar.gz
 /.vosk-probe/
 /docs/data-audit.md

@@ -44,7 +44,7 @@ export function DriverInputBar({
     ? 'Отменить' : isListening ? 'Стоп' : 'Голос';
   const canPrepare = voiceStatus === 'idle' || voiceStatus === 'error';
   const voiceStatusText = {
-    idle: '', error: '', preparing: 'Загрузка модели Vosk…', ready: 'Голос готов',
+    idle: '', error: '', preparing: 'Подготовка Vosk и Piper…', ready: 'Голос готов',
     requesting: 'Ожидание разрешения микрофона…', listening: 'Vosk слушает', processing: 'Обработка речи…',
   }[voiceStatus];
 

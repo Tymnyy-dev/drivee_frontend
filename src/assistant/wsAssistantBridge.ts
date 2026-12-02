@@ -132,6 +132,9 @@ export class WsAssistantBridge implements AssistantPlugin {
     if (this.isConnected()) {
       try {
         this.transport.send(serialized);
+        if (event.type === 'driver_utterance') {
+          performance.mark('buddee.voice.ws-sent', { detail: { commandId: event.event_id } });
+        }
       } catch {
         if (event.type === 'driver_utterance') {
           this.onError('Результат команды неизвестен. Команда не будет повторена автоматически.');
@@ -167,7 +170,9 @@ export class WsAssistantBridge implements AssistantPlugin {
           if (!oldest.done) this.recentAssistantMessages.delete(oldest.value);
         }
         const { action, order_id, bid, text, speak } = msg.payload;
-        api.say({ action, order_id, bid, text, speak, ts: msg.ts });
+        const replyToEventId = msg.reply_to_event_id?.slice(`${this.shiftGeneration}:`.length);
+        api.say({ action, order_id, bid, text, speak, ts: msg.ts,
+          ...(replyToEventId ? { replyToEventId } : {}) });
         break;
       }
       case 'orders_skipped':

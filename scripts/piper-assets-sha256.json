@@ -1,0 +1,57 @@
+[
+  {
+    "path": "model/MODEL_CARD",
+    "bytes": 418,
+    "sha256": "917110d5056810771fd3daea2644bbadf1341816b7631f2043b33be245903432"
+  },
+  {
+    "path": "model/ru_RU-denis-medium.onnx.json",
+    "bytes": 6196,
+    "sha256": "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb"
+  },
+  {
+    "path": "ort/ort-wasm-simd.wasm",
+    "bytes": 10551547,
+    "sha256": "6783fcd6647ce1b426a527c31412a9c40894552faa609e9c931b3239a3438071"
+  },
+  {
+    "path": "ort/ort-wasm.wasm",
+    "bytes": 9726745,
+    "sha256": "969afd00c79afead28a90b6acd01bd64abe4b5ac8bc9650c3dee3aefc6e0cea6"
+  },
+  {
+    "path": "ort/ort.wasm.min.js",
+    "bytes": 145070,
+    "sha256": "654435ead2d823e56d5893ec53be49f6ddb7e827096561aae63501071470cf23"
+  },
+  {
+    "path": "phonemize/piper_phonemize.data",
+    "bytes": 18077249,
+    "sha256": "29f1025eb23a5b5c192cd14a6efbce4509402ff265405072ee6f7d1a09b78f8c"
+  },
+  {
+    "path": "phonemize/piper_phonemize.js",
+    "bytes": 120714,
+    "sha256": "fef0c2fc442d24fdef5c7c7cc37d5da2314407640fe11ab1bfe347c723dff19b"
+  },
+  {
+    "path": "phonemize/piper_phonemize.wasm",
+    "bytes": 635212,
+    "sha256": "b777cd107a91d2bcc6a1ea46f2c26a662a7407394fe84589198aeaa83dd7a9d6"
+  },
+  {
+    "path": "ort/ort-wasm-simd-threaded.wasm",
+    "bytes": 10647985,
+    "sha256": "c81546f91f8ba7145001262480e3f8e764ffe49615940e676c276b764197e1dd"
+  },
+  {
+    "path": "ort/ort-wasm-threaded.wasm",
+    "bytes": 9818517,
+    "sha256": "985939271fdd3176dd0ef78c567e0cfa7405d33f3ddc4fed7da9c65b54830f9a"
+  },
+  {
+    "path": "model/ru_RU-denis-medium.onnx",
+    "bytes": 63221984,
+    "sha256": "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841"
+  }
+]

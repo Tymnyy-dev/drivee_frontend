@@ -21,7 +21,9 @@ import type {
   TranscriptItem,
 } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
-import { SpeechOutputController } from '../voice/speechOutput';
+import { PiperSpeechOutput } from '../voice/piperSpeechOutput';
+import { prepareVoiceEngines } from '../voice/prepareVoiceEngines';
+import { maySpeakReply } from '../voice/voiceReplyPolicy';
 import { VoskVoiceInput, type VoskVoiceState } from '../voice/voskVoiceInput';
 
 export type AssistantMode = 'mock' | 'ws';
@@ -59,7 +61,7 @@ export function useShiftSimulator() {
     filters: DEFAULT_FILTERS, passenger_in_car: true,
   });
   const { filters, passenger_in_car: passengerInCar } = driverState;
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, renderSoundEnabled] = useState(true);
 
   const [skippedOrders, setSkippedOrders] = useState<SkippedOrderItem[]>([]);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
@@ -80,9 +82,14 @@ export function useShiftSimulator() {
 
   const mockAssistantRef = useRef<MockAssistant>(new MockAssistant());
   const wsBridgeRef = useRef<WsAssistantBridge | null>(null);
-  const speechOutRef = useRef<SpeechOutputController>(new SpeechOutputController());
+  const speechOutRef = useRef<PiperSpeechOutput | null>(null);
+  const piperReadyRef = useRef(false);
+  const voicePreparationRef = useRef<Promise<void> | null>(null);
+  const activeVoiceCommandRef = useRef<string | null>(null);
   const voiceInputRef = useRef<VoskVoiceInput | null>(null);
-  const voiceCommandRef = useRef<(text: string, realTs: string) => void>(() => {});
+  const voiceCommandRef = useRef<(text: string, realTs: string, orderId?: number, timing?: {
+    speechEnd?: number; final: number;
+  }) => void>(() => {});
 
   const nextEventIdxRef = useRef(0);
   const prevOrderIdsRef = useRef<number[]>([]);
@@ -100,7 +107,6 @@ export function useShiftSimulator() {
   const playingRef = useRef(false);
   const speedRef = useRef<PlaybackSpeed>(1);
 
-  soundEnabledRef.current = soundEnabled;
   ttlSecondsRef.current = ttlSeconds;
   speedRef.current = speed;
 
@@ -109,6 +115,18 @@ export function useShiftSimulator() {
     eventSeqRef.current += 1;
     return id;
   }, []);
+
+  const cancelSpeech = useCallback(() => {
+    activeVoiceCommandRef.current = null;
+    speechOutRef.current?.cancel();
+  }, []);
+
+  const setSoundEnabled = useCallback((update: boolean | ((enabled: boolean) => boolean)) => {
+    const enabled = typeof update === 'function' ? update(soundEnabledRef.current) : update;
+    soundEnabledRef.current = enabled;
+    if (!enabled) cancelSpeech();
+    renderSoundEnabled(enabled);
+  }, [cancelSpeech]);
 
   const setIsPlaying = useCallback((playing: boolean) => {
     playingRef.current = playing;
@@ -131,10 +149,10 @@ export function useShiftSimulator() {
     if (next !== previous) {
       driverStateRef.current = next;
       setDriverState(next);
-      if (!previous.passenger_in_car && next.passenger_in_car) speechOutRef.current.stopAll();
+      if (!previous.passenger_in_car && next.passenger_in_car) cancelSpeech();
     }
     return next;
-  }, []);
+  }, [cancelSpeech]);
 
   const appendTranscriptAndLog = useCallback((entry: LogEntry) => {
     setTranscript((prev) => [
@@ -165,28 +183,18 @@ export function useShiftSimulator() {
           lastAnnouncedOrderIdRef.current = orderId;
         }
 
-        const shouldSpeak = (input.speak ?? true) && soundEnabledRef.current && !driverStateRef.current.passenger_in_car;
-
-        const sourceDataset = datasetRef.current;
-        const recordReply = (realTs: string) => {
-          if (datasetRef.current !== sourceDataset) return;
-          appendTranscriptAndLog({
-            ts,
-            speaker: 'assistant',
-            order_id: orderId,
-            action: input.action,
-            bid,
-            text: input.text,
-            real_ts: realTs,
+        const commandId = input.replyToEventId;
+        const replyId = nextEventId('reply');
+        performance.mark('buddee.voice.reply-received', { detail: { commandId, replyId } });
+        appendTranscriptAndLog({
+          ts, speaker: 'assistant', order_id: orderId, action: input.action, bid,
+          text: input.text, real_ts: formatRealTs(),
+        });
+        if (maySpeakReply(piperReadyRef.current, input.speak, soundEnabledRef.current,
+          driverStateRef.current.passenger_in_car, commandId, activeVoiceCommandRef.current)) {
+          void speechOutRef.current?.speak(input.text, { commandId, replyId }).catch(() => {
+            setVoiceError('Piper не смог озвучить ответ.');
           });
-        };
-
-        if (shouldSpeak && input.audioBuffer) {
-          void speechOutRef.current.playWavBuffer(input.audioBuffer, recordReply);
-        } else if (shouldSpeak) {
-          speechOutRef.current.speakWithSynthesis(input.text, recordReply);
-        } else {
-          recordReply(formatRealTs());
         }
       },
       log: (entry) => {
@@ -237,7 +245,7 @@ export function useShiftSimulator() {
         });
       },
     };
-  }, [appendTranscriptAndLog, applyDriverState, setActiveNotification, setDecisions]);
+  }, [appendTranscriptAndLog, applyDriverState, nextEventId, setActiveNotification, setDecisions]);
 
   const assistantApiRef = useRef<AssistantApi>(createAssistantApi());
   assistantApiRef.current = createAssistantApi();
@@ -261,11 +269,15 @@ export function useShiftSimulator() {
     return () => {
       wsBridgeRef.current = null;
       bridge.disconnect();
-      speechOutRef.current.stopAll();
+      cancelSpeech();
+      speechOutRef.current?.dispose();
+      speechOutRef.current = null;
+      piperReadyRef.current = false;
+      voicePreparationRef.current = null;
       voiceInputRef.current?.dispose();
       voiceInputRef.current = null;
     };
-  }, [setIsPlaying]);
+  }, [cancelSpeech, setIsPlaying]);
 
   const dispatchToAssistant = useCallback((event: AssistantBusEvent) => {
     if (event.type === 'shift_start') setShiftPhase('active');
@@ -274,7 +286,7 @@ export function useShiftSimulator() {
       setActiveNotification(null);
       setRecommendations({});
       lastAnnouncedOrderIdRef.current = null;
-      speechOutRef.current.stopAll();
+      cancelSpeech();
       voiceInputRef.current?.cancel();
     }
     if (event.type !== 'driver_utterance') {
@@ -283,9 +295,13 @@ export function useShiftSimulator() {
     if (assistantModeRef.current === 'ws') {
       wsBridgeRef.current?.onEvent(event, assistantApiRef.current);
     } else {
-      mockAssistantRef.current.onEvent(event, assistantApiRef.current);
+      const api = assistantApiRef.current;
+      mockAssistantRef.current.onEvent(event, event.type === 'driver_utterance' ? {
+        ...api,
+        say: (input) => api.say({ ...input, replyToEventId: event.event_id }),
+      } : api);
     }
-  }, [setActiveNotification]);
+  }, [cancelSpeech, setActiveNotification]);
 
   const applyTimelineEvent = useCallback(
     (event: TimelineEvent, currentDs: LoadedShiftDataset, notifyAssistant: boolean) => {
@@ -400,7 +416,7 @@ export function useShiftSimulator() {
   const initSimulatorFromDataset = useCallback((loaded: LoadedShiftDataset) => {
     const tl = buildTimeline(loaded);
     datasetRef.current = loaded;
-    speechOutRef.current.stopAll();
+    cancelSpeech();
     voiceInputRef.current?.cancel();
     mockAssistantRef.current.reset();
     wsBridgeRef.current?.onEvent({
@@ -429,7 +445,7 @@ export function useShiftSimulator() {
     setRecommendations({});
     setDecisions({});
     setLoadError(null);
-  }, [nextEventId, setActiveNotification, setDecisions, setIsPlaying]);
+  }, [cancelSpeech, nextEventId, setActiveNotification, setDecisions, setIsPlaying]);
 
   const loadFiles = useCallback(
     async (files: FileList | File[], shiftId?: number) => {
@@ -547,7 +563,7 @@ export function useShiftSimulator() {
       setWsError('Подключитесь к Buddee перед запуском смены.');
       return;
     }
-    speechOutRef.current.unlock();
+    void speechOutRef.current?.unlock().catch(() => setVoiceError('Не удалось включить звук.'));
 
     if (currentMsRef.current >= timeline.endMs) {
       // Restart from beginning if at the end
@@ -585,7 +601,7 @@ export function useShiftSimulator() {
       const clamped = Math.max(timeline.startMs, Math.min(timeline.endMs, targetMs));
       if (clamped === timeline.endMs && currentMsRef.current === clamped) return;
 
-      speechOutRef.current.stopAll();
+      cancelSpeech();
       voiceInputRef.current?.cancel();
 
       prevOrderIdsRef.current = [];
@@ -682,10 +698,16 @@ export function useShiftSimulator() {
   );
 
   const sendDriverText = useCallback(
-    (rawText: string, explicitRealTs?: string, orderId?: number) => {
+    (rawText: string, explicitRealTs?: string, orderId?: number, timing?: { speechEnd?: number; final: number }) => {
       const text = assistantModeRef.current === 'ws' ? rawText : rawText.trim();
       if (!text.trim() || !datasetRef.current) return;
-      speechOutRef.current.unlock();
+      cancelSpeech();
+      const commandId = nextEventId('drv');
+      activeVoiceCommandRef.current = commandId;
+      if (timing?.speechEnd !== undefined) {
+        performance.mark('buddee.voice.speech-end-estimated', { startTime: timing.speechEnd, detail: { commandId } });
+      }
+      if (timing) performance.mark('buddee.voice.vosk-final', { startTime: timing.final, detail: { commandId } });
 
       const ts = formatVirtualTs(currentMsRef.current);
       const realTs = explicitRealTs ?? formatRealTs();
@@ -700,9 +722,10 @@ export function useShiftSimulator() {
         real_ts: realTs,
       });
 
+      performance.mark('buddee.voice.command-dispatch', { detail: { commandId } });
       dispatchToAssistant({
         type: 'driver_utterance',
-        event_id: nextEventId('drv'),
+        event_id: commandId,
         ts,
         real_ts: realTs,
         text,
@@ -711,7 +734,7 @@ export function useShiftSimulator() {
         last_announced_order_id: lastAnnouncedOrderIdRef.current,
       });
     },
-    [appendTranscriptAndLog, dispatchToAssistant, nextEventId]
+    [appendTranscriptAndLog, cancelSpeech, dispatchToAssistant, nextEventId]
   );
 
   const updateDriverSettings = useCallback((patch: Parameters<typeof mergeDriverState>[1]) => {
@@ -739,21 +762,40 @@ export function useShiftSimulator() {
   }, [sendDriverText]);
 
   const prepareVoice = useCallback(() => {
+    if (voicePreparationRef.current) return voicePreparationRef.current;
+    const piper = speechOutRef.current ??= new PiperSpeechOutput();
+    setVoiceError(null);
     voiceInputRef.current ??= new VoskVoiceInput({
       onStatus: (status) => {
-        setVoiceStatus(status);
+        if (status !== 'ready' || piperReadyRef.current) setVoiceStatus(status);
         setIsListening(status === 'listening');
       },
       onInterimText: setInterimSpeech,
       onError: (message) => setVoiceError(message || null),
-      onFinalText: (text, realTs) => voiceCommandRef.current(text, realTs),
+      onFinalText: (text, realTs, timing) => voiceCommandRef.current(text, realTs, undefined, timing),
     });
-    return voiceInputRef.current.prepare();
+    const vosk = voiceInputRef.current;
+    setVoiceStatus('preparing');
+    const pending = prepareVoiceEngines(piper, vosk).then((info) => {
+      if (speechOutRef.current !== piper || !info) return;
+      piperReadyRef.current = true;
+      performance.mark('buddee.voice.prepared', { detail: info });
+      setVoiceStatus('ready');
+    }).catch(() => {
+      if (speechOutRef.current !== piper) return;
+      piperReadyRef.current = false;
+      setVoiceError('Не удалось подготовить Piper. Проверьте локальные ресурсы и повторите попытку.');
+      setVoiceStatus('error');
+    }).finally(() => {
+      if (voicePreparationRef.current === pending) voicePreparationRef.current = null;
+    });
+    voicePreparationRef.current = pending;
+    return pending;
   }, []);
 
   const toggleMicrophone = useCallback(async () => {
     const voice = voiceInputRef.current;
-    if (!voice || voice.state === 'idle' || voice.state === 'error') {
+    if (!piperReadyRef.current || !voice || voice.state === 'idle' || voice.state === 'error') {
       await prepareVoice();
       return;
     }
@@ -766,10 +808,10 @@ export function useShiftSimulator() {
       return;
     }
     if (voice.state !== 'ready') return;
-    speechOutRef.current.unlock();
-    speechOutRef.current.stopAll();
+    void speechOutRef.current?.unlock().catch(() => setVoiceError('Не удалось включить звук.'));
+    cancelSpeech();
     await voice.start();
-  }, [prepareVoice]);
+  }, [cancelSpeech, prepareVoice]);
 
   const connectWs = useCallback(() => {
     if (assistantModeRef.current !== 'ws') return;
@@ -783,6 +825,7 @@ export function useShiftSimulator() {
 
   const selectAssistantMode = useCallback((mode: AssistantMode) => {
     if (mode === assistantModeRef.current) return;
+    cancelSpeech();
     voiceInputRef.current?.cancel();
     wsBridgeRef.current?.disconnect();
     wsBridgeRef.current?.reset();
@@ -790,7 +833,7 @@ export function useShiftSimulator() {
     assistantModeRef.current = mode;
     setAssistantMode(mode);
     if (nextEventIdxRef.current > 0) seekTo(currentMsRef.current);
-  }, [seekTo, setIsPlaying]);
+  }, [cancelSpeech, seekTo, setIsPlaying]);
 
   const exportLogCsv = useCallback(() => {
     downloadLogCsv(transcript, dataset?.selectedShift.shift_id);
