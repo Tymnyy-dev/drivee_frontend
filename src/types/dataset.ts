@@ -12,7 +12,7 @@ export interface FeedSnapshotRow {
   driver_zone: number | null;
   radius_m: number;
   order_ids: number[];
-  pickup_m: number[];
+  pickup_m: (number | null)[];
   pickup_duration_s?: (number | null)[];
 }
 
@@ -22,7 +22,7 @@ export interface SmartNotificationRow {
   order_id: number;
   sent_ts: string;
   driver_zone: number | null;
-  price: number;
+  price: number | null;
   pickup_m: number;
   pickup_duration_s?: number | null;
   wave: number;
@@ -34,13 +34,13 @@ export interface SmartNotificationRow {
  */
 export interface OrderPublicData {
   order_id: number;
-  created_ts: string;
-  from_zone: number;
-  to_zone: number;
-  trip_distance_m: number;
-  trip_duration_s: number;
-  passenger_price: number;
-  recommended_price: number;
+  created_ts: string | null;
+  from_zone: number | null;
+  to_zone: number | null;
+  trip_distance_m: number | null;
+  trip_duration_s: number | null;
+  passenger_price: number | null;
+  recommended_price: number | null;
 }
 
 export interface LoadedShiftDataset {

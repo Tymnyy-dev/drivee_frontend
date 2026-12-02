@@ -18,7 +18,7 @@ export interface DriverEconomics {
 
 export interface OrderSnapshot {
   order_id: number;
-  pickup_m: number;
+  pickup_m: number | null;
   pickup_duration_s?: number | null;
   from_zone: number | null;
   to_zone: number | null;
@@ -29,106 +29,46 @@ export interface OrderSnapshot {
   created_ts: string | null;
 }
 
+export interface ShiftFeedOrder {
+  order_id: number;
+  pickup_m: number;
+  to_zone: number | null;
+  trip_distance_m: number | null;
+  trip_duration_s: number | null;
+  passenger_price: number | null;
+  pickup_duration_s?: number | null;
+  created_ts?: string | null;
+}
+
+type ShiftNotificationOrder = Omit<ShiftFeedOrder, 'order_id' | 'pickup_m'>;
+
+type ShiftMessage<Type extends string, Payload> = {
+  type: Type;
+  event_id: string;
+  ts: string;
+  payload: Payload;
+};
+
 export type ClientWsMessage =
-  | {
-      type: 'shift_start';
-      event_id: string;
-      ts: string;
-      payload: {
-        shift_id: number;
-        economics?: DriverEconomics;
-        driver_id: number;
-        driver_zone: number | null;
-        passenger_in_car: boolean;
-        filters: DriverFilters;
-      };
-    }
-  | {
-      type: 'feed_update';
-      event_id: string;
-      ts: string;
-      payload: {
-        driver_zone: number | null;
-        radius_m: number;
-        orders: OrderSnapshot[];
-        added_order_ids: number[];
-        removed_order_ids: number[];
-      };
-    }
-  | {
-      type: 'notification';
-      event_id: string;
-      ts: string;
-      payload: {
-        order_id: number;
-        driver_zone: number | null;
-        price: number;
-        pickup_m: number;
-        wave: number;
-        ttl_s: number;
-        order: Omit<OrderSnapshot, 'order_id' | 'pickup_m'> | null;
-      };
-    }
-  | {
-      type: 'notification_expired';
-      event_id: string;
-      ts: string;
-      payload: { order_id: number };
-    }
-  | {
-      type: 'audio_start';
-      event_id: string;
-      ts: string;
-      payload: {
-        sample_rate: 16000;
-        channels: 1;
-        encoding: 'pcm_s16le';
-        active_notification_order_id: number | null;
-        last_announced_order_id: number | null;
-      };
-    }
-  | {
-      type: 'audio_end';
-      event_id: string;
-      ts: string;
-      real_ts: string;
-      payload: {
-        active_notification_order_id: number | null;
-        last_announced_order_id: number | null;
-      };
-    }
-  | {
-      type: 'audio_cancel';
-      event_id: string;
-      ts: string;
-      payload: Record<string, never>;
-    }
-  | {
-      type: 'driver_utterance';
-      event_id: string;
-      ts: string;
-      real_ts: string;
-      payload: {
-        text: string;
-        active_notification_order_id: number | null;
-        last_announced_order_id: number | null;
-      };
-    }
-  | {
-      type: 'driver_state_changed';
-      event_id: string;
-      ts: string;
-      payload: {
-        passenger_in_car: boolean;
-        filters: DriverFilters;
-      };
-    }
-  | {
-      type: 'shift_end';
-      event_id: string;
-      ts: string;
-      payload: Record<string, never>;
-    };
+  | ShiftMessage<'shift_start', {
+      shift_id: number;
+      driver_id: number;
+      filters: DriverFilters;
+      passenger_in_car: boolean;
+      economics?: DriverEconomics;
+    }>
+  | ShiftMessage<'shift_end', Record<string, never>>
+  | ShiftMessage<'feed_update', { orders: ShiftFeedOrder[] }>
+  | ShiftMessage<'notification', {
+      order_id: number;
+      pickup_m: number;
+      price: number | null;
+      ttl_s: number;
+      order: ShiftNotificationOrder | null;
+    }>
+  | ShiftMessage<'notification_expired', { order_id: number }>
+  | ShiftMessage<'driver_state_changed', { filters: DriverFilters; passenger_in_car: boolean }>
+  | ShiftMessage<'driver_utterance', { text: string; time_zone?: string }>;
 
 export type ServerWsMessage =
   | {

@@ -5,11 +5,11 @@ function formatPriceRub(price: number | null): string {
   return price != null ? `${price} ₽` : 'цена не указана';
 }
 
-function formatShortOrderLine(order: OrderSnapshot, pickupM: number): string {
+function formatShortOrderLine(order: OrderSnapshot, pickupM: number | null): string {
   const toPart = order.to_zone != null ? `зона ${order.to_zone}` : 'маршрут';
-  const pickupKm = (pickupM / 1000).toFixed(1);
+  const pickup = pickupM == null ? 'подача неизвестна' : `подача ${(pickupM / 1000).toFixed(1)} км`;
   const pricePart = order.passenger_price != null ? `${order.passenger_price} руб` : '';
-  return `${toPart}, подача ${pickupKm} км, ${pricePart}`.trim();
+  return `${toPart}, ${pickup}, ${pricePart}`.trim();
 }
 
 export class MockAssistant implements AssistantPlugin {
@@ -82,7 +82,8 @@ export class MockAssistant implements AssistantPlugin {
         }
 
         const suggestedBid =
-          orderSnapshot.recommended_price && orderSnapshot.recommended_price > event.price
+          orderSnapshot.recommended_price != null &&
+          (event.price == null || orderSnapshot.recommended_price > event.price)
             ? orderSnapshot.recommended_price
             : event.price;
 
@@ -132,7 +133,7 @@ export class MockAssistant implements AssistantPlugin {
         skipped.push({ order_id: order.order_id, reason });
         continue;
       }
-      if (!this.announcedOrderIds.has(order.order_id)) {
+      if (order.pickup_m != null && !this.announcedOrderIds.has(order.order_id)) {
         const price = order.passenger_price ?? 0;
         const distKm = Math.max(1, ((order.trip_distance_m ?? 3000) + order.pickup_m) / 1000);
         const score = price / distKm;
@@ -167,12 +168,12 @@ export class MockAssistant implements AssistantPlugin {
   private checkFilterReason(
     order: OrderSnapshot,
     price: number | null,
-    pickupM: number
+    pickupM: number | null
   ): string | null {
     if (this.filters.min_price != null && price != null && price < this.filters.min_price) {
       return `Цена ${formatPriceRub(price)} ниже порога ${this.filters.min_price} ₽`;
     }
-    if (this.filters.max_pickup_m != null && pickupM > this.filters.max_pickup_m) {
+    if (this.filters.max_pickup_m != null && pickupM != null && pickupM > this.filters.max_pickup_m) {
       return `Подача ${(pickupM / 1000).toFixed(1)} км > ${(
         this.filters.max_pickup_m / 1000
       ).toFixed(1)} км`;

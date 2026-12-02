@@ -67,3 +67,6 @@ Thumbs.db
 Desktop.ini
 *.suo
 *.user
+
+# Local backend API contract
+/docs/mobile-api.md

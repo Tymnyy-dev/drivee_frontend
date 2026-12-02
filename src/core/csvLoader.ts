@@ -68,8 +68,10 @@ function parseOptionalInt(raw: string | undefined): number | null {
   const trimmed = raw.trim();
   if (trimmed === '') return null;
   const num = Number(trimmed);
-  if (!Number.isFinite(num)) return null;
-  return Math.trunc(num);
+  if (!Number.isSafeInteger(num)) {
+    throw new Error('CSV содержит некорректное целое число.');
+  }
+  return num;
 }
 
 function parseRequiredInt(raw: string | undefined, fieldName: string, filename: string): number {
@@ -87,10 +89,7 @@ function parseSemicolonIntList(raw: string | undefined): number[] {
   return trimmed
     .split(';')
     .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .map((part) => Number(part))
-    .filter((num) => Number.isFinite(num))
-    .map((num) => Math.trunc(num));
+    .map((part) => parseRequiredInt(part, 'order_ids', 'feed_snapshots.csv'));
 }
 
 export function parseCsvBundle(
@@ -127,7 +126,7 @@ export function parseCsvBundle(
       const shiftId = parseRequiredInt(r.shift_id, 'shift_id', 'feed_snapshots.csv');
       if (shiftId !== targetShiftId) return null;
       const orderIds = parseSemicolonIntList(r.order_ids);
-      const pickupM = parseSemicolonIntList(r.pickup_m);
+      const pickupM = r.pickup_m?.trim() ? r.pickup_m.split(';').map(parseOptionalInt) : [];
       if (orderIds.length !== pickupM.length) {
         warnings.push(
           `Строка ${idx + 2} в feed_snapshots.csv: длина order_ids (${orderIds.length}) != pickup_m (${pickupM.length})`
@@ -160,7 +159,7 @@ export function parseCsvBundle(
         order_id: parseRequiredInt(r.order_id, 'order_id', 'smart_notifications.csv'),
         sent_ts: sentTs,
         driver_zone: parseOptionalInt(r.driver_zone),
-        price: parseRequiredInt(r.price, 'price', 'smart_notifications.csv'),
+        price: parseOptionalInt(r.price),
         pickup_m: parseRequiredInt(r.pickup_m, 'pickup_m', 'smart_notifications.csv'),
         pickup_duration_s: parseOptionalInt(r.pickup_duration_s ?? ''),
         wave: parseOptionalInt(r.wave) ?? 1,
@@ -173,13 +172,13 @@ export function parseCsvBundle(
     const orderId = parseRequiredInt(r.order_id, 'order_id', 'orders.csv');
     ordersById.set(orderId, {
       order_id: orderId,
-      created_ts: r.created_ts.trim(),
-      from_zone: parseOptionalInt(r.from_zone) ?? 0,
-      to_zone: parseOptionalInt(r.to_zone) ?? 0,
-      trip_distance_m: parseOptionalInt(r.trip_distance_m) ?? 0,
-      trip_duration_s: parseOptionalInt(r.trip_duration_s) ?? 0,
-      passenger_price: parseOptionalInt(r.passenger_price) ?? 0,
-      recommended_price: parseOptionalInt(r.recommended_price) ?? 0,
+      created_ts: r.created_ts?.trim() || null,
+      from_zone: parseOptionalInt(r.from_zone),
+      to_zone: parseOptionalInt(r.to_zone),
+      trip_distance_m: parseOptionalInt(r.trip_distance_m),
+      trip_duration_s: parseOptionalInt(r.trip_duration_s),
+      passenger_price: parseOptionalInt(r.passenger_price),
+      recommended_price: parseOptionalInt(r.recommended_price),
     });
   }
 

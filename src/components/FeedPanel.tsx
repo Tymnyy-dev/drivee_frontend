@@ -39,7 +39,7 @@ export function FeedPanel({
       return orders.filter((o) => !skippedIds.has(o.order_id));
     }
     if (pill === 'nearby') {
-      return orders.filter((o) => o.pickup_m <= 1500);
+      return orders.filter((o) => o.pickup_m != null && o.pickup_m <= 1500);
     }
     return orders;
   }, [orders, pill, skippedIds]);

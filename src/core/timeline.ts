@@ -70,7 +70,7 @@ export function buildTimeline(dataset: LoadedShiftDataset): TimelineBuildResult 
 
 export function enrichOrder(
   orderId: number,
-  pickupM: number,
+  pickupM: number | null,
   ordersById: Map<number, OrderPublicData>
 ): OrderSnapshot {
   const order = ordersById.get(orderId);

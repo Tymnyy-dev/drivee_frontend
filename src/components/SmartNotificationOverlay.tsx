@@ -70,7 +70,7 @@ export function SmartNotificationOverlay({
           style={{ padding: '12px 14px', fontSize: 15 }}
           onClick={() => onAction('бери')}
         >
-          Принять за {notification.price} ₽
+          {notification.price == null ? 'Принять' : `Принять за ${notification.price} ₽`}
         </button>
         <button
           type="button"

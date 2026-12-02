@@ -35,7 +35,7 @@ export type TimelineEvent =
 export interface ActiveNotification {
   order_id: number;
   driver_zone: number | null;
-  price: number;
+  price: number | null;
   pickup_m: number;
   wave: number;
   sentTs: string;
@@ -120,7 +120,7 @@ export type AssistantBusEvent =
       ts: string;
       order_id: number;
       driver_zone: number | null;
-      price: number;
+      price: number | null;
       pickup_m: number;
       wave: number;
       ttl_s: number;

@@ -18,15 +18,19 @@ import type {
   TimelineEvent,
   TranscriptItem,
 } from '../types/simulator';
-import type { DriverEconomics, DriverFilters, OrderSnapshot } from '../types/ws';
+import type { DriverFilters, OrderSnapshot } from '../types/ws';
 import { SpeechOutputController } from '../voice/speechOutput';
 import { WebSpeechVoiceInput, type VoiceInput } from '../voice/voiceInput';
 
 export type AssistantMode = 'mock' | 'ws';
 
-function configuredEconomics(): DriverEconomics | undefined {
+const DEFAULT_WS_URL = import.meta.env.DEV
+  ? 'wss://tymnyy.tw1.ru/ws/shift'
+  : 'ws://localhost:8080/ws/shift';
+
+function configuredEconomics(): unknown {
   const value = import.meta.env.VITE_BUDDEE_ECONOMICS;
-  return value ? JSON.parse(value) as DriverEconomics : undefined;
+  return value ? JSON.parse(value) : undefined;
 }
 
 const DEFAULT_FILTERS: DriverFilters = {
@@ -64,7 +68,7 @@ export function useShiftSimulator() {
   const [decisionsByOrder, setDecisionsByOrder] = useState<Record<number, DriverDecision>>({});
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('mock');
-  const [wsUrl, setWsUrl] = useState('ws://localhost:8080/ws/shift');
+  const [wsUrl, setWsUrl] = useState(DEFAULT_WS_URL);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsError, setWsError] = useState<string | null>(null);
 
@@ -229,7 +233,7 @@ export function useShiftSimulator() {
   assistantApiRef.current = createAssistantApi();
 
   useEffect(() => {
-    let economics: DriverEconomics | undefined;
+    let economics: unknown;
     try {
       economics = configuredEconomics();
     } catch {
@@ -238,7 +242,9 @@ export function useShiftSimulator() {
     const bridge = new WsAssistantBridge((status, detail) => {
       setWsStatus(status);
       setWsError(detail ?? null);
-      if (status === 'disconnected' && assistantModeRef.current === 'ws') setIsPlaying(false);
+      if ((status === 'disconnected' || status === 'error') && assistantModeRef.current === 'ws') {
+        setIsPlaying(false);
+      }
     }, setWsError, economics);
     wsBridgeRef.current = bridge;
 
@@ -282,7 +288,7 @@ export function useShiftSimulator() {
       if (event.kind === 'feed_update') {
         const snap = event.snapshot;
         const orders: OrderSnapshot[] = snap.order_ids.map((id, idx) => {
-          const pickupM = snap.pickup_m[idx] ?? 0;
+          const pickupM = snap.pickup_m[idx] ?? null;
           const enriched = { ...enrichOrder(id, pickupM, currentDs.ordersById), pickup_duration_s: snap.pickup_duration_s?.[idx] };
           ordersByIdRef.current.set(id, enriched);
           return enriched;
@@ -375,6 +381,7 @@ export function useShiftSimulator() {
     wsBridgeRef.current?.onEvent({
       type: 'shift_end', event_id: nextEventId('replace'), ts: formatVirtualTs(currentMsRef.current),
     }, assistantApiRef.current);
+    wsBridgeRef.current?.reset();
 
     const tl = buildTimeline(loaded);
     setDataset(loaded);
@@ -438,6 +445,8 @@ export function useShiftSimulator() {
 
     let lastRealMs = performance.now();
     const timerId = window.setInterval(() => {
+      if (assistantModeRef.current === 'ws' && !wsBridgeRef.current?.isConnected()) return;
+
       const nowReal = performance.now();
       const deltaReal = nowReal - lastRealMs;
       lastRealMs = nowReal;
@@ -603,7 +612,7 @@ export function useShiftSimulator() {
             type: 'feed_update', event_id: nextEventId('seek_feed'), ts: formatVirtualTs(clamped),
             driver_zone: snapshot.driver_zone, radius_m: snapshot.radius_m,
             orders: snapshot.order_ids.map((id, index) => ({
-              ...enrichOrder(id, snapshot.pickup_m[index] ?? 0, dataset.ordersById),
+              ...enrichOrder(id, snapshot.pickup_m[index] ?? null, dataset.ordersById),
               pickup_duration_s: snapshot.pickup_duration_s?.[index],
             })),
             added_order_ids: snapshot.order_ids, removed_order_ids: [],
@@ -627,8 +636,8 @@ export function useShiftSimulator() {
 
   const sendDriverText = useCallback(
     (rawText: string, explicitRealTs?: string, orderId?: number) => {
-      const text = rawText.trim();
-      if (!text || !datasetRef.current) return;
+      const text = assistantModeRef.current === 'ws' ? rawText : rawText.trim();
+      if (!text.trim() || !datasetRef.current) return;
       speechOutRef.current.unlock();
 
       const ts = formatVirtualTs(currentMsRef.current);

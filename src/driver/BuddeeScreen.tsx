@@ -11,6 +11,9 @@ export function BuddeeHeader({ subtitle }: { subtitle: string }) {
 }
 
 export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
+  if (sim.assistantMode === 'ws') {
+    return new Set(sim.feedOrders.filter((order) => order.recommended_price != null).map((order) => order.order_id));
+  }
   return new Set(sim.transcript
     .filter((item) => item.speaker === 'assistant' && item.action === 'recommend' && item.order_id != null)
     .map((item) => item.order_id!));
