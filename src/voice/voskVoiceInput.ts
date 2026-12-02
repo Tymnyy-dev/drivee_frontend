@@ -2,6 +2,7 @@ import type { Model, KaldiRecognizer } from 'vosk-browser';
 import { formatRealTs } from '../core/time';
 import type { VoiceInput, VoiceInputCallbacks } from './voiceInput';
 import workletUrl from './voskCapture.worklet.js?url&no-inline';
+import { hasCompleteEndpointHint } from './voskEndpointHint';
 
 export type VoskVoiceState = 'idle' | 'preparing' | 'ready' | 'requesting' | 'listening' | 'processing' | 'error';
 
@@ -37,6 +38,7 @@ export class VoskVoiceInput implements VoiceInput {
   constructor(
     private callbacks: VoiceInputCallbacks & { onStatus: (status: VoskVoiceState) => void },
     private pauseMs = Number(import.meta.env.VITE_VOSK_PAUSE_MS || 0),
+    private adaptive = import.meta.env.VITE_VOSK_ADAPTIVE_ENDPOINT === '1',
   ) {}
 
   isSupported(): boolean {
@@ -128,7 +130,7 @@ export class VoskVoiceInput implements VoiceInput {
       const recognizer = new model.KaldiRecognizer(sampleRate);
       session.recognizer = recognizer;
       const node = new AudioWorkletNode(context, 'vosk-capture', {
-        channelCount: 1, numberOfOutputs: 0, processorOptions: { pauseMs: this.pauseMs },
+        channelCount: 1, numberOfOutputs: 0, processorOptions: { pauseMs: this.pauseMs, adaptive: this.adaptive },
       });
       session.capture = node;
       const source = context.createMediaStreamSource(stream);
@@ -142,7 +144,11 @@ export class VoskVoiceInput implements VoiceInput {
       recognizer.on('partialresult', (event) => {
         if (this.session !== session || event.event !== 'partialresult') return;
         confirmReady();
-        if (this.state === 'listening') this.callbacks.onInterimText?.(event.result.partial);
+        if (this.state === 'listening') {
+          const partial = event.result.partial;
+          if (this.adaptive) node.port.postMessage({ type: 'endpoint-hint', complete: hasCompleteEndpointHint(partial) });
+          this.callbacks.onInterimText?.(partial);
+        }
       });
       recognizer.on('result', (event) => {
         if (this.session !== session || event.event !== 'result') return;

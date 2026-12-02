@@ -5,22 +5,56 @@ class VoskCapture extends AudioWorkletProcessor {
   firstLoudFrame = null;
   lastLoudFrame = null;
   stopped = false;
+  noise = 0.003;
+  activeQuanta = 0;
+  quietQuanta = 0;
+  speechActive = false;
+  lastActivity = null;
+  speechDetected = false;
+  completeCommand = false;
 
   constructor(options) {
     super();
     const pauseMs = options?.processorOptions?.pauseMs;
     this.pauseFrames = [150, 200, 250, 300, 400].includes(pauseMs) ? sampleRate * pauseMs / 1000 : 0;
+    this.adaptive = options?.processorOptions?.adaptive === true;
     this.port.onmessage = ({ data }) => {
-      if (data !== 'flush') return;
-      this.finish('manual', currentFrame);
+      if (data === 'flush') this.finish('manual', currentFrame);
+      if (data?.type === 'endpoint-hint') this.completeCommand = data.complete === true;
     };
+  }
+
+  updateActivity(rms, frame, length) {
+    const threshold = this.speechActive ? Math.max(0.004, this.noise * 1.6) : Math.max(0.012, this.noise * 2.6);
+    if (rms >= threshold) {
+      this.activeQuanta++;
+      this.quietQuanta = 0;
+      if (this.activeQuanta >= 3) {
+        if (!this.speechActive && this.lastActivity !== null && frame - this.lastActivity >= sampleRate * 0.12) {
+          this.completeCommand = false;
+        }
+        this.speechActive = true;
+        this.speechDetected = true;
+      }
+      if (this.speechActive) this.lastActivity = frame + length;
+    } else {
+      this.activeQuanta = 0;
+      this.quietQuanta++;
+      if (this.quietQuanta >= 5) this.speechActive = false;
+      if (!this.speechActive) {
+        this.noise += (Math.min(rms, 0.04) - this.noise) * (rms < this.noise ? 0.08 : 0.025);
+      }
+    }
+    return this.speechDetected && this.completeCommand && !this.speechActive &&
+      frame - this.lastActivity >= sampleRate * 0.36;
   }
 
   finish(reason, frame) {
     if (this.stopped) return;
     this.stopped = true;
     this.flush(frame);
-    this.port.postMessage({ type: 'flushed', reason, frame, speechFrame: this.lastLoudFrame });
+    this.port.postMessage({ type: 'flushed', reason, frame,
+      speechFrame: this.adaptive ? this.lastActivity : this.lastLoudFrame });
   }
 
   flush(frame) {
@@ -38,8 +72,13 @@ class VoskCapture extends AudioWorkletProcessor {
     if (!channel) return true;
     let energy = 0;
     for (const sample of channel) energy += sample * sample;
-    // Frame energy avoids interpreting isolated peaks as sustained speech.
-    if (Math.sqrt(energy / channel.length) >= 0.012) {
+    const rms = Math.sqrt(energy / channel.length);
+    if (this.adaptive) {
+      if (this.updateActivity(rms, currentFrame, channel.length)) {
+        this.finish('pause', currentFrame);
+        return false;
+      }
+    } else if (rms >= 0.012) {
       this.firstLoudFrame ??= currentFrame;
       this.lastLoudFrame = currentFrame + channel.length;
     } else if (this.pauseFrames && this.lastLoudFrame !== null &&
