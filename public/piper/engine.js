@@ -84,7 +84,7 @@ async function prepare() {
     }))};
 }
 
-async function synthesize(text, onInference) {
+async function synthesize(text, onInference, rate = 1) {
   syntheses++;
   const {session, config, phonemize} = engine;
   const start = performance.now();
@@ -107,7 +107,8 @@ async function synthesize(text, onInference) {
   }
   if (sentence.length) sentences.push(sentence);
   const {noise_scale, length_scale, noise_w} = config.inference;
-  const scales = new ort.Tensor("float32", Float32Array.of(noise_scale, length_scale, noise_w), [3]);
+  const speechRate = [1, 1.15, 1.25, 1.35, 1.5].includes(rate) ? rate : 1;
+  const scales = new ort.Tensor("float32", Float32Array.of(noise_scale, length_scale / speechRate, noise_w), [3]);
   let inferenceMs = 0;
   const output = [];
   onInference?.();
@@ -137,14 +138,14 @@ async function synthesize(text, onInference) {
   return {samples, sampleRate, phonemeMs, inferenceMs};
 }
 
-self.onmessage = ({data: {id, type, text, trace}}) => {
+self.onmessage = ({data: {id, type, text, trace, rate}}) => {
   queue = queue.then(async () => {
     try {
       if (!initialization) initialization = prepare();
       const ready = await initialization;
       const value = type === "prepare" ? ready : type === "diagnostics"
         ? {syntheses, rotations, sessions} : await synthesize(text, trace
-          ? () => self.postMessage({id, stage:"inference"}) : undefined);
+          ? () => self.postMessage({id, stage:"inference"}) : undefined, rate);
       self.postMessage({id, value}, value.samples ? [value.samples.buffer] : []);
     } catch (error) {
       self.postMessage({id, error: error.message});

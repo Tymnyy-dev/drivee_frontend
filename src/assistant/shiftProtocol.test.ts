@@ -45,8 +45,7 @@ it.each(cases)('serializes only contract fields for %j', (event, payload) => {
   });
 });
 
-it('preserves number words in a driver utterance on the wire', () => {
-  const text = 'не дальше пятисот метров';
+it.each(['не дальше пятисот метров', 'из ключи зону тридцать семь'])('preserves the utterance %s on the wire', (text) => {
   const message = makeShiftMessage({ ...speech, order_id: undefined, text });
   expect(JSON.parse(encodeShiftMessage(message, 1))).toEqual({
     type: 'driver_utterance', event_id: '1:event', ts, payload: { text },

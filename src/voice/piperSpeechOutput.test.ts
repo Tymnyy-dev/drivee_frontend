@@ -9,11 +9,11 @@ let source: FakeSource;
 const samples = () => new Float32Array(3200).fill(0.1);
 
 class FakeWorker {
-  requests: Array<{ id: number; type: string; text?: string }> = [];
+  requests: Array<{ id: number; type: string; text?: string; rate?: number }> = [];
   onmessage?: (event: { data: unknown }) => void;
   terminate = vi.fn();
   constructor() { engine = this; }
-  postMessage(message: { id: number; type: string; text?: string }) { this.requests.push(message); }
+  postMessage(message: { id: number; type: string; text?: string; rate?: number }) { this.requests.push(message); }
   answer(value?: unknown, error?: string) {
     const request = this.requests.shift();
     if (!request) throw Error('No request');
@@ -29,6 +29,7 @@ class FakeMeter {
 }
 
 class FakeSource {
+  onended?: () => void;
   connect = (meter: FakeMeter) => meter;
   disconnect = vi.fn();
   start = vi.fn();
@@ -49,6 +50,56 @@ beforeEach(() => {
     createBuffer = () => ({ duration: 0.1, copyToChannel: vi.fn() });
     createBufferSource = () => new FakeSource();
   });
+});
+
+it('rejects audio that expires after synthesis starts, including a late PCM result', async () => {
+  const output = create();
+  await prepare(output);
+  const ready = vi.fn();
+  output.addEventListener('audio-ready', ready);
+  let current = true;
+  const work = output.speak('Новый заказ', { isCurrent: () => current });
+  await Promise.resolve();
+  current = false;
+  engine.answer({ samples: samples(), sampleRate: 16000 });
+  await expect(work).resolves.toEqual({ cancelled: true });
+  expect(ready).not.toHaveBeenCalled();
+  output.dispose();
+});
+
+it('holds a queued response until its source actually ends', async () => {
+  const output = create();
+  await prepare(output);
+  const ended = vi.fn();
+  const work = output.speak('Новый заказ', { waitForEnd: true }).then(ended);
+  await Promise.resolve();
+  engine.answer({ samples: samples(), sampleRate: 16000 });
+  await Promise.resolve();
+  meter.port.onmessage?.({ data: { contextTime: 1, firstFrame: 1 } });
+  await Promise.resolve();
+  expect(ended).not.toHaveBeenCalled();
+  source.onended?.();
+  await work;
+  expect(ended).toHaveBeenCalledOnce();
+  output.dispose();
+});
+
+it('keeps a replacement out of the worker queue until cancelled inference settles', async () => {
+  const output = create();
+  await prepare(output);
+  const old = output.speak('Первый заказ', { waitForEnd: true });
+  await Promise.resolve();
+  output.cancel();
+  const latest = output.speak('Новый заказ', { waitForEnd: true });
+  await Promise.resolve();
+  expect(engine.requests.map(request => request.text)).toEqual(['Первый заказ']);
+  engine.answer({ samples: samples(), sampleRate: 16000 });
+  await expect(old).resolves.toEqual({ cancelled: true });
+  await vi.waitFor(() => expect(engine.requests.map(request => request.text)).toEqual(['Новый заказ']));
+  output.cancel();
+  engine.answer({ samples: samples(), sampleRate: 16000 });
+  await expect(latest).resolves.toEqual({ cancelled: true });
+  output.dispose();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -120,6 +171,28 @@ it('allows only prepared, audible and current replies', () => {
   expect(maySpeakReply(true, true, true, true, 'drv_1', 'drv_1')).toBe(false);
   expect(maySpeakReply(false, true, true, false, 'drv_1', 'drv_1')).toBe(false);
   expect(maySpeakReply(true, true, true, false, 'drv_1', 'drv_2')).toBe(false);
+});
+
+it('sends the rate per message and keeps equal text separate in the PCM cache', async () => {
+  const output = create();
+  try {
+    await prepare(output);
+    for (const [rate, expectedHits] of [[1, 0], [1.35, 0], [1.35, 1], [1, 1]] as const) {
+      const work = output.speak('Принято.', { rate });
+      await Promise.resolve();
+      expect(engine.requests).toHaveLength(1 - expectedHits);
+      if (!expectedHits) {
+        expect(engine.requests[0]).toMatchObject({ text: 'Принято.', rate });
+        engine.answer({ samples: samples(), sampleRate: 16000 });
+        await Promise.resolve();
+      }
+      meter.port.onmessage?.({ data: { contextTime: 1, firstFrame: 1 } });
+      const result = await work;
+      expect(result).toMatchObject({ cacheHits: expectedHits });
+    }
+  } finally {
+    output.dispose();
+  }
 });
 
 it('waits for audio unlock and both engines, and reports a failed Vosk preparation', async () => {

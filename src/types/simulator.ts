@@ -33,6 +33,8 @@ export type TimelineEvent =
     };
 
 export interface ActiveNotification {
+  eventId?: string;
+  receivedAt?: number;
   order_id: number;
   driver_zone: number | null;
   price: number | null;
@@ -84,6 +86,7 @@ export type AssistantBusEvent =
   | { type: 'shift_end'; event_id: string; ts: string }
   | {
       type: 'shift_start';
+      silentRestore?: boolean;
       event_id: string;
       ts: string;
       shift_id: number;
@@ -134,6 +137,7 @@ export type AssistantBusEvent =
     }
   | {
       type: 'driver_utterance';
+      voiceTarget?: VoiceOrderTarget;
       order_id?: number;
       event_id: string;
       ts: string;
@@ -151,6 +155,8 @@ export type AssistantBusEvent =
     };
 
 export interface AssistantSayInput {
+  spokenText?: string;
+  notificationId?: string;
   action: AssistantAction;
   order_id?: number | null;
   bid?: number | null;
@@ -161,6 +167,7 @@ export interface AssistantSayInput {
 }
 
 export interface AssistantApi {
+  setSoundEnabled?: (enabled: boolean) => void;
   say: (input: AssistantSayInput) => void;
   log: (entry: LogEntry) => void;
   markSkipped: (items: Array<{ order_id: number; reason: string }>, ts?: string) => void;
@@ -183,3 +190,4 @@ export interface AssistantPlugin {
   onEvent: (event: AssistantBusEvent, api: AssistantApi) => void;
   reset?: () => void;
 }
+import type { VoiceOrderTarget } from '../voice/voiceOrderContext';

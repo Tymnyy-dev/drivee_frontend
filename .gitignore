@@ -47,6 +47,11 @@ shifts_sample/
 /docs/vosk-optimization-report.md
 /docs/piper-integration-report.md
 /docs/voice-latency-optimization-report.md
+/docs/command-recognition-report.md
+/docs/voice-notification-sync-report.md
+/docs/piper-speech-rate-report.md
+/docs/workstation-migration-report.md
+/docs/physical-voice-testing-guide.md
 /public/piper/assets/
 /scripts/.piper-downloads/
 /public/voice-models/vosk-model-small-ru-0.22.tar.gz

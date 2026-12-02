@@ -1,6 +1,8 @@
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
-import { parseMockFilterCommand } from './mockFilterCommands';
+import { resolveClarification, resolveDriverCommand, type CommandResolution, type MissingParameter } from './commandResolver';
+import { isVoiceTestProfile } from '../voice/voiceDiagnostics';
+import type { VoiceOrderTarget } from '../voice/voiceOrderContext';
 
 function formatPriceRub(price: number | null): string {
   return price != null ? `${price} ₽` : 'цена не указана';
@@ -11,6 +13,22 @@ function formatShortOrderLine(order: OrderSnapshot, pickupM: number | null): str
   const pickup = pickupM == null ? 'подача неизвестна' : `подача ${(pickupM / 1000).toFixed(1)} км`;
   const pricePart = order.passenger_price != null ? `${order.passenger_price} руб` : '';
   return `${toPart}, ${pickup}, ${pricePart}`.trim();
+}
+
+function spokenQuantity(value: number, forms: [string, string, string]): string {
+  const last = value % 10;
+  const endsInTeen = value % 100 >= 11 && value % 100 <= 14;
+  const form = !Number.isInteger(value) ? forms[1]
+    : endsInTeen ? forms[2] : last === 1 ? forms[0] : last >= 2 && last <= 4 ? forms[1] : forms[2];
+  return `${String(value).replace('.', ',')} ${form}`;
+}
+
+function speakNotification(order: OrderSnapshot, pickupM: number | null): string {
+  const price = order.passenger_price;
+  return [
+    price == null ? null : spokenQuantity(price, ['рубль', 'рубля', 'рублей']),
+    pickupM == null ? null : `подача ${spokenQuantity(pickupM, ['метр', 'метра', 'метров'])}`,
+  ].filter(Boolean).join(', ') || (order.to_zone == null ? 'Новый заказ' : `Новый заказ, зона ${order.to_zone}`);
 }
 
 export function getMockFilterReason(
@@ -45,8 +63,14 @@ export class MockAssistant implements AssistantPlugin {
   private lastOrdersById = new Map<number, OrderSnapshot>();
   private activeNotificationId: number | null = null;
   private lastAnnouncedId: number | null = null;
+  private clarification: { expected: MissingParameter; expiresAt: number } | null = null;
+
+  clearClarification(): void {
+    this.clarification = null;
+  }
 
   reset(): void {
+    this.clearClarification();
     this.announcedOrderIds.clear();
     this.lastOrdersById.clear();
     this.activeNotificationId = null;
@@ -67,7 +91,7 @@ export class MockAssistant implements AssistantPlugin {
         this.reset();
         this.filters = { ...event.filters, excluded_zones: [...event.filters.excluded_zones] };
         this.passengerInCar = event.passenger_in_car;
-        api.say({
+        if (!event.silentRestore) api.say({
           action: 'info',
           text: 'Смена началась, я на связи',
           speak: !this.passengerInCar,
@@ -125,6 +149,8 @@ export class MockAssistant implements AssistantPlugin {
           order_id: event.order_id,
           bid: suggestedBid,
           text: `Уведомление: ${formatShortOrderLine(orderSnapshot, event.pickup_m)}, бери`,
+          spokenText: speakNotification(orderSnapshot, event.pickup_m),
+          notificationId: event.event_id,
           speak: !this.passengerInCar,
           ts: event.ts,
         });
@@ -139,7 +165,15 @@ export class MockAssistant implements AssistantPlugin {
       }
 
       case 'driver_utterance': {
-        this.handleDriverCommand(event.text, event.ts, api, event.order_id ?? event.active_notification_order_id);
+        const startedAt = performance.now();
+        const resolution = this.interpretCommand(event.text, startedAt);
+        if (isVoiceTestProfile) {
+          performance.mark('buddee.voice.command-resolved', { detail: {
+            commandId: event.event_id, originalText: event.text, resolution,
+            resolverMs: performance.now() - startedAt,
+          } });
+        }
+        this.handleDriverCommand(resolution, event.ts, api, event.order_id ?? event.active_notification_order_id, event.voiceTarget);
         break;
       }
 
@@ -196,27 +230,86 @@ export class MockAssistant implements AssistantPlugin {
     }
   }
 
+  private interpretCommand(text: string, now: number): CommandResolution {
+    const pending = this.clarification;
+    const active = pending && now < pending.expiresAt ? pending : null;
+    this.clearClarification();
+
+    if (active && /^(?:нет|не надо)[.!]*$/i.test(text.trim())) return { status: 'cancelled' };
+    const resolution = resolveDriverCommand(text);
+    if (resolution.status === 'missing') {
+      this.clarification = { expected: resolution, expiresAt: now + 15_000 };
+    } else if (resolution.status === 'unknown' && active) {
+      const result = resolveClarification(text, active.expected);
+      if (result) return result;
+      this.clarification = active;
+      return active.expected;
+    }
+    return resolution;
+  }
+
   private handleDriverCommand(
-    rawText: string,
+    resolution: CommandResolution,
     ts: string,
     api: AssistantApi,
-    activeNotifId: number | null
+    activeNotifId: number | null,
+    voiceTarget?: VoiceOrderTarget,
   ): void {
-    const text = rawText.trim().toLowerCase();
-    const filterCommand = parseMockFilterCommand(rawText);
-    if (filterCommand?.kind === 'zone') {
-      const reply = filterCommand.value !== undefined
-        ? this.updateExcludedZone(filterCommand.value, filterCommand.exclude, api)
-        : 'Укажите номер зоны целым неотрицательным числом';
+    if (resolution.status !== 'resolved') {
+      let reply = 'Команда не распознана';
+      if (resolution.status === 'missing') {
+        reply = {
+          amount: 'Какую минимальную цену установить?',
+          distance: 'Укажите максимальную подачу в метрах или километрах',
+          'distance-value': 'Какое максимальное расстояние подачи установить?',
+          unit: resolution.parameter === 'unit' && resolution.value === 2
+            ? 'Двух метров или километров?' : 'Уточните единицу расстояния: метры или километры',
+          zone: resolution.parameter === 'zone' && resolution.exclude ? 'Какую зону исключить?' : 'Какую зону вернуть?',
+        }[resolution.parameter];
+      } else if (resolution.status === 'ambiguous') {
+        if (resolution.reason === 'minimum-distance') reply = 'Для подачи доступно максимальное расстояние. Какое установить?';
+        else if (resolution.reason === 'price-or-bid') reply = 'Уточните: минимальная цена или ставка на заказ?';
+        else if (resolution.reason === 'price-direction') reply = 'Если нужна минимальная цена, назовите её со словом «от»';
+        else reply = resolution.intent === 'zone' ? 'Укажите номер зоны целым неотрицательным числом' : 'Уточните команду';
+      } else if (resolution.status === 'unsupported') {
+        reply = 'Фильтр по зоне отправления пока недоступен';
+      } else if (resolution.status === 'cancelled') {
+        reply = 'Уточнение отменено';
+      }
       api.say({ action: 'info', text: reply, speak: !this.passengerInCar, ts });
       return;
     }
+    const intent = resolution.intent;
+    if (intent.kind === 'passenger') {
+      this.passengerInCar = intent.enabled;
+      api.syncState({ passenger_in_car: intent.enabled });
+      api.say({ action: 'info', text: intent.enabled ? 'Режим пассажира включён' : 'Режим пассажира выключен',
+        speak: !intent.enabled, ts });
+      return;
+    }
+    if (intent.kind === 'sound') {
+      api.setSoundEnabled?.(intent.enabled);
+      api.say({ action: 'info', text: intent.enabled ? 'Звук включён' : 'Звук выключен',
+        speak: intent.enabled && !this.passengerInCar, ts });
+      return;
+    }
+    if (intent.kind === 'zone') {
+      const text = this.updateExcludedZone(intent.value, intent.exclude, api);
+      api.say({ action: 'info', text, speak: !this.passengerInCar, ts });
+      return;
+    }
 
-    const targetOrderId = activeNotifId ?? this.activeNotificationId ?? this.lastAnnouncedId;
+    const orderAction = intent.kind === 'accept' || intent.kind === 'bid' || intent.kind === 'skip';
+    if (orderAction && ((voiceTarget && voiceTarget.status !== 'available') ||
+      (intent.kind === 'accept' && intent.repeated && !voiceTarget))) {
+      api.say({ action: 'info', text: voiceTarget?.status === 'unavailable'
+        ? 'Исходный заказ уже недоступен' : 'Уточните, о каком заказе речь', speak: !this.passengerInCar, ts });
+      return;
+    }
+    const targetOrderId = voiceTarget ? voiceTarget.orderId : activeNotifId ?? this.activeNotificationId ?? this.lastAnnouncedId;
 
-    const bidMatch = text.match(/(?:ставь|ставка|предложи)\s+(\d+)/);
-    if (bidMatch) {
-      const bid = Number(bidMatch[1]);
+    if (intent.kind === 'bid') {
+      const bid = intent.value;
       if (targetOrderId != null) {
         api.syncState({ driver_decision: { order_id: targetOrderId, decision: 'bid', bid } });
       }
@@ -231,7 +324,7 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (/(?:бери|беру|принимай|принять|давай)/.test(text)) {
+    if (intent.kind === 'accept') {
       const order = targetOrderId != null ? this.lastOrdersById.get(targetOrderId) : undefined;
       const bid = order?.passenger_price ?? null;
       if (targetOrderId != null) {
@@ -248,7 +341,7 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (/(?:пропусти|пропуск|скип|не надо|нет)/.test(text)) {
+    if (intent.kind === 'skip') {
       if (targetOrderId != null) {
         api.syncState({ driver_decision: { order_id: targetOrderId, decision: 'skip', bid: null } });
         api.markSkipped([{ order_id: targetOrderId, reason: 'Пропущено водителем' }], ts);
@@ -263,8 +356,8 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (filterCommand?.kind === 'price') {
-      const minPrice = filterCommand.value;
+    if (intent.kind === 'price') {
+      const minPrice = intent.value;
       this.filters = { ...this.filters, min_price: minPrice };
       api.syncState({ filters: this.filters });
       api.say({
@@ -276,8 +369,8 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (filterCommand?.kind === 'distance') {
-      const meters = filterCommand.value;
+    if (intent.kind === 'distance') {
+      const meters = intent.value;
       this.filters = { ...this.filters, max_pickup_m: meters };
       api.syncState({ filters: this.filters });
       api.say({
@@ -289,7 +382,7 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (/(?:сброс|сбрось|покажи все|очисти)/.test(text)) {
+    if (intent.kind === 'reset') {
       this.filters = { min_price: null, max_pickup_m: null, excluded_zones: [] };
       api.syncState({ filters: this.filters });
       api.say({
@@ -301,19 +394,9 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    if (/(?:заработал|сколько|итог)/.test(text)) {
-      api.say({
-        action: 'info',
-        text: 'Считаю текущие заказы смены',
-        speak: !this.passengerInCar,
-        ts,
-      });
-      return;
-    }
-
     api.say({
       action: 'info',
-      text: 'Команда не распознана',
+      text: 'Считаю текущие заказы смены',
       speak: !this.passengerInCar,
       ts,
     });

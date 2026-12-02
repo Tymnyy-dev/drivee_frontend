@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { collectVoiceDiagnostics } from '../voice/voiceDiagnostics';
+import { piperSpeechRates, type PiperSpeechRate } from '../voice/piperSpeechOutput';
+import { useSimulator } from '../simulation/SimulatorProvider';
 
 const snapshot = () => collectVoiceDiagnostics(performance.getEntriesByType('mark') as PerformanceMark[]);
 
 export function VoiceDiagnostics() {
+  const { speechRate, setSpeechRate } = useSimulator();
   const [data, setData] = useState(snapshot);
   const [message, setMessage] = useState('');
   const [manualCopy, setManualCopy] = useState('');
@@ -33,6 +36,11 @@ export function VoiceDiagnostics() {
     <div className="voice-diagnostics-actions">
       <button type="button" className="btn btn-chip" onClick={refresh}>Обновить</button>
       <button type="button" className="btn btn-chip" onClick={() => void copy()}>Копировать результаты</button>
+      <label>Скорость речи{' '}
+        <select value={speechRate} onChange={(event) => setSpeechRate(Number(event.target.value) as PiperSpeechRate)}>
+          {piperSpeechRates.map(rate => <option key={rate} value={rate}>{rate === 1 ? '1.0' : rate}x</option>)}
+        </select>
+      </label>
     </div>
     <small>{data.profile} · Потоки Piper: {data.actualThreads ?? '—'} / {data.requestedThreads}</small>
     {latest && <small>Конец речи → финал: {latest.speechEndToFinalMs ?? '—'} мс ·

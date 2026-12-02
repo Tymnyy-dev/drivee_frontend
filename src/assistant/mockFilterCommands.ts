@@ -17,12 +17,29 @@ for (const [value, forms] of [
   for (const form of forms.split(' ')) numberWords.set(form.replaceAll('ё', 'е'), value);
 }
 
-function parseNumber(text: string, decimal = false): number | undefined {
+export function parseNumber(text: string, decimal = false, allowThousands = false): number | undefined {
   if ((decimal ? /^\d+(?:[.,]\d+)?$/ : /^\d+$/).test(text)) {
     const number = Number(text.replace(',', '.'));
     return number <= Number.MAX_SAFE_INTEGER ? number : undefined;
   }
   if (decimal && /^(?:полтора|полторы|полутора)$/.test(text)) return 1.5;
+  if (allowThousands) {
+    const thousands = /^(?:(.+?) )?(тысяча|тысячу|тысячи|тысяч)(?: (.+))?$/.exec(text);
+    if (thousands) {
+      const [, prefix, form, suffix] = thousands;
+      const count = prefix === 'полторы' ? 1.5 : prefix ? parseNumber(prefix) : form === 'тысяч' ? undefined : 1;
+      if (!count || (prefix && /\d/.test(prefix))) return;
+      const last = count % 10;
+      const teen = count % 100 >= 11 && count % 100 <= 14;
+      const expected = count === 1.5 || (!teen && last >= 2 && last <= 4) ? 'тысячи'
+        : !teen && last === 1 ? 'тысяча' : 'тысяч';
+      if (prefix && form !== expected && !(expected === 'тысяча' && form === 'тысячу')) return;
+      if (prefix && (/(?:^| )один$/.test(prefix) || /(?:^| )два$/.test(prefix))) return;
+      const rest = suffix ? parseNumber(suffix) : 0;
+      if (rest === undefined || rest >= 1000 || (suffix && count === 1.5)) return;
+      return count * 1000 + rest;
+    }
+  }
   let number = 0;
   let limit = 1000;
   const words = text.replaceAll('ё', 'е').split(' ');

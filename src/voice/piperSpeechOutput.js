@@ -1,6 +1,7 @@
 import {inspectPCM, splitSpeech} from "./pcm.js";
 
 const typical = new Set(["Принято.", "Фильтры сброшены.", "Фильтры сброшены", "Не удалось выполнить команду."]);
+export const piperSpeechRates = Object.freeze([1, 1.15, 1.25, 1.35, 1.5]);
 
 export function piperThreads(requested, isolated) {
   const count = Number(requested || 4);
@@ -17,6 +18,7 @@ export class PiperSpeechOutput extends EventTarget {
   #meterReady;
   #playing = new Set();
   #cache = new Map();
+  #foregroundSynthesis;
 
   constructor({threads = piperThreads(import.meta.env.VITE_PIPER_THREADS, globalThis.crossOriginIsolated),
     latencyHint = "interactive", warmup = true, trim = true,
@@ -27,7 +29,7 @@ export class PiperSpeechOutput extends EventTarget {
       meterUrl: meterUrl ?? new URL(import.meta.env.BASE_URL + "piper/output-meter.js", document.baseURI)});
   }
 
-  #request(type, text, trace) {
+  #request(type, text, trace, rate) {
     if (!this.#worker) {
       const url = new URL(this.options.engineUrl);
       url.searchParams.set("threads", this.options.threads);
@@ -55,7 +57,7 @@ export class PiperSpeechOutput extends EventTarget {
     const id = ++this.#next;
     return new Promise((resolve, reject) => {
       this.#requests.set(id, {resolve, reject});
-      this.#worker.postMessage({id, type, text, trace});
+      this.#worker.postMessage({id, type, text, trace, rate});
     });
   }
 
@@ -110,29 +112,51 @@ export class PiperSpeechOutput extends EventTarget {
   }
 
   async speak(text, {parts, split = true, quiet = false, play = true, cache = true, replyId, commandId,
-    trim = this.options.trim, trace = false, observeSegments = false} = {}) {
+    trim = this.options.trim, trace = false, observeSegments = false,
+    isCurrent = () => true, onOutputStart, waitForEnd = false, rate = 1} = {}) {
     this.cancel();
     if (quiet) return {cancelled: true};
     const generation = this.#generation;
     const started = performance.now();
-    const ids = {replyId, commandId};
+    const speechRate = piperSpeechRates.includes(rate) ? rate : 1;
+    const ids = {replyId, commandId, speechRate};
     const mark = (stage, detail = {}, startTime = performance.now()) =>
       performance.mark("buddee.voice." + stage, { startTime, detail: {...ids, ...detail} });
-    const result = {phonemeMs: 0, inferenceMs: 0, durationMs: 0, underrunMs: 0, cacheHits: 0, segments: []};
+    const result = {phonemeMs: 0, inferenceMs: 0, pcmDurationMs: 0, durationMs: 0, underrunMs: 0, cacheHits: 0, segments: []};
     let scheduledEnd = 0;
     let startPromise;
+    const endings = [];
+    const valid = () => {
+      if (generation !== this.#generation) return false;
+      if (isCurrent()) return true;
+      this.cancel();
+      return false;
+    };
     try {
       await this.prepare();
       const audio = this.#audio;
       if (play && audio?.state !== "running") throw new Error("Сначала разрешите вывод звука");
       for (const [index, part] of (parts ?? (split ? splitSpeech(text) : [text])).entries()) {
-        if (generation !== this.#generation) return {cancelled: true};
-        const cached = cache && this.#cache.get(part);
+        if (!valid()) return {cancelled: true};
+        const cacheKey = `${speechRate}:${part}`;
+        const cached = cache && this.#cache.get(cacheKey);
+        if (!cached && waitForEnd && this.#foregroundSynthesis) {
+          await this.#foregroundSynthesis.catch(() => {});
+          if (!valid()) return {cancelled: true};
+        }
         if (index === 0) mark("piper-start", { cached: Boolean(cached) });
-        const pcm = cached || await this.#request("speak", part, trace);
-        if (generation !== this.#generation) return {cancelled: true};
-        if (cache && !cached && typical.has(part)) this.#cache.set(part, pcm);
+        const request = cached ? undefined : this.#request("speak", part, trace, speechRate);
+        if (request && waitForEnd) this.#foregroundSynthesis = request;
+        let pcm;
+        try {
+          pcm = cached || await request;
+        } finally {
+          if (request && this.#foregroundSynthesis === request) this.#foregroundSynthesis = undefined;
+        }
+        if (!valid()) return {cancelled: true};
+        if (cache && !cached && typical.has(part)) this.#cache.set(cacheKey, pcm);
         const {samples, sampleRate} = pcm;
+        result.pcmDurationMs += samples.length / sampleRate * 1000;
         if (index === 0) {
           result.pcmMs = performance.now() - started;
           mark("pcm-ready", { cached: Boolean(cached) });
@@ -171,14 +195,15 @@ export class PiperSpeechOutput extends EventTarget {
         const meter = index === 0 || observeSegments ? new AudioWorkletNode(audio, "output-meter", {
           outputChannelCount: [1],
         }) : null;
-        const entry = {node, meter, finish: null};
+        const entry = {node, meter, finish: null, end: null};
+        if (waitForEnd) endings.push(new Promise(resolve => { entry.end = resolve; }));
         this.#playing.add(entry);
         node.onended = () => this.#finish(entry);
         if (index === 0) {
           result.bufferMs = performance.now() - started;
           startPromise = new Promise(resolve => { entry.finish = resolve; });
           meter.port.onmessage = ({data}) => {
-            if (generation !== this.#generation) return;
+            if (!valid()) return;
             if (data.ping) {
               result.portRoundTripMs = performance.now() - result.pingAt;
               return;
@@ -197,6 +222,7 @@ export class PiperSpeechOutput extends EventTarget {
             }
             mark("graph-signal", { contextTime: data.contextTime });
             this.#emit("output-start", {...result, ...ids});
+            onOutputStart?.();
             if (observeSegments) this.#emit("segment-start", {index,contextTime:data.contextTime});
             entry.finish?.();
             entry.finish = null;
@@ -224,6 +250,8 @@ export class PiperSpeechOutput extends EventTarget {
         else result.underrunMs += Math.max(0, earliest - target) * 1000;
         if (index > 0) result.durationMs += (next - scheduledEnd) * 1000;
         scheduledEnd = next + buffer.duration;
+        result.playbackEndEstimateMs = scheduleAt - started + (scheduledEnd - earliest) * 1000;
+        if (!valid()) return {cancelled: true};
         node.start(next);
         result.segments.push({start: next, duration: buffer.duration});
         if (index === 0) {
@@ -237,6 +265,7 @@ export class PiperSpeechOutput extends EventTarget {
         }
       }
       await startPromise;
+      if (waitForEnd) await Promise.all(endings);
       return generation === this.#generation ? result : {cancelled: true};
     } catch (error) {
       if (generation !== this.#generation) return {cancelled: true};
@@ -250,6 +279,7 @@ export class PiperSpeechOutput extends EventTarget {
     if (!this.#playing.delete(entry)) return;
     entry.finish?.();
     entry.finish = null;
+    entry.end?.();
     entry.node.disconnect();
     entry.meter?.disconnect();
     entry.meter?.port.close();

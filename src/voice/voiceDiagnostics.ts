@@ -18,6 +18,7 @@ export function collectVoiceDiagnostics(marks: readonly VoiceMark[]) {
     const speechEnd = at('speech-end-estimated');
     const manualStop = at('manual-stop');
     const response = at('reply-received');
+    const interpretation = at('command-resolved')?.detail;
     return {
       commandId, replyId: replyId ?? null,
       speechEndToFinalMs: delta(speechEnd, command),
@@ -27,8 +28,19 @@ export function collectVoiceDiagnostics(marks: readonly VoiceMark[]) {
       speechEndToGraphMs: delta(speechEnd, graph),
       speechEndToDeviceEstimateMs: delta(speechEnd, at('device-estimated')),
       cached: at('pcm-ready')?.detail?.cached ?? null,
+      speechRate: at('pcm-ready')?.detail?.speechRate ?? null,
+      orderContext: at('order-context')?.detail ?? null,
+      playbackSkipped: related.filter(mark => mark.name === 'buddee.voice.playback-skipped').map(mark => mark.detail),
+      interpretation: interpretation ? {
+        originalText: interpretation.originalText,
+        resolution: interpretation.resolution,
+        resolverMs: interpretation.resolverMs,
+      } : null,
     };
   });
 
-  return { profile: import.meta.env.MODE, requestedThreads: 4, actualThreads, measurements };
+  const notifications = voice.filter(mark => mark.name === 'buddee.voice.notification-output' || mark.name === 'buddee.voice.notification-received' ||
+    (mark.name === 'buddee.voice.playback-skipped' && mark.detail?.notificationId))
+    .slice(-12).map(mark => ({ stage: mark.name, ...mark.detail }));
+  return { profile: import.meta.env.MODE, requestedThreads: 4, actualThreads, measurements, notifications };
 }
