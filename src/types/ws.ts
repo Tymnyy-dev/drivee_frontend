@@ -1,5 +1,5 @@
-export type AssistantAction = 'announce' | 'recommend' | 'info';
-export type LogAction = AssistantAction | 'command';
+export type AssistantAction = string;
+export type LogAction = string;
 export type Speaker = 'assistant' | 'driver';
 
 export interface DriverFilters {
@@ -70,60 +70,33 @@ export type ClientWsMessage =
   | ShiftMessage<'driver_state_changed', { filters: DriverFilters; passenger_in_car: boolean }>
   | ShiftMessage<'driver_utterance', { text: string; time_zone?: string }>;
 
+export interface ShiftDriverDecision {
+  order_id: number;
+  decision: 'accept' | 'bid' | 'skip';
+  bid: number | null;
+}
+
+type ShiftReply<Type extends string, Payload> = {
+  type: Type;
+  reply_to_event_id?: string;
+  ts: string;
+  payload: Payload;
+};
+
 export type ServerWsMessage =
-  | {
-      type: 'stt_partial';
-      reply_to_event_id: string;
-      payload: { text: string };
-    }
-  | {
-      type: 'stt_final';
-      reply_to_event_id: string;
-      ts: string;
-      real_ts: string;
-      payload: { text: string };
-    }
-  | {
-      type: 'assistant_message';
-      reply_to_event_id?: string;
-      ts: string;
-      payload: {
-        action: AssistantAction;
-        order_id: number | null;
-        bid: number | null;
-        text: string;
-        speak: boolean;
-        has_audio: boolean;
-        audio_mime: 'audio/wav' | null;
-      };
-    }
-  | {
-      type: 'orders_skipped';
-      reply_to_event_id?: string;
-      ts: string;
-      payload: {
-        items: Array<{ order_id: number; reason: string }>;
-      };
-    }
-  | {
-      type: 'state_sync';
-      reply_to_event_id?: string;
-      ts: string;
-      payload: {
-        filters?: DriverFilters;
-        passenger_in_car?: boolean;
-        driver_decision?: {
-          order_id: number;
-          decision: 'accept' | 'bid' | 'skip';
-          bid: number | null;
-        } | null;
-      };
-    }
-  | {
-      type: 'error';
-      reply_to_event_id?: string;
-      payload: {
-        code: string;
-        message: string;
-      };
-    };
+  | ShiftReply<'assistant_message', {
+      action: string;
+      order_id: number | null;
+      bid: number | null;
+      text: string;
+      speak: boolean;
+      has_audio: false;
+      audio_mime: null;
+    }>
+  | ShiftReply<'orders_skipped', { items: Array<{ order_id: number; reason: string }> }>
+  | ShiftReply<'state_sync', {
+      filters?: DriverFilters;
+      passenger_in_car?: boolean;
+      driver_decision?: ShiftDriverDecision;
+    }>
+  | (Omit<ShiftReply<'error', { code: string; message: string }>, 'ts'> & { ts?: string });

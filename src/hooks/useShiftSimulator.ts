@@ -52,7 +52,7 @@ export function useShiftSimulator() {
 
   const [driverZone, setDriverZone] = useState<number | null>(null);
   const [radiusM, setRadiusM] = useState<number>(0);
-  const [serverBids, setServerBids] = useState<Record<number, number>>({});
+  const [serverBids, setServerBids] = useState<Record<number, number | null>>({});
   const [feedOrders, setFeedOrders] = useState<OrderSnapshot[]>([]);
   const [activeNotification, setActiveNotification] = useState<ActiveNotification | null>(null);
 
@@ -139,7 +139,7 @@ export function useShiftSimulator() {
         const ts = input.ts ?? formatVirtualTs(currentMsRef.current);
         const orderId = input.order_id ?? null;
         const bid = input.bid ?? null;
-        if (assistantModeRef.current === 'ws' && input.action === 'recommend' && orderId != null && bid != null) {
+        if (assistantModeRef.current === 'ws' && input.action === 'recommend' && orderId != null) {
           setServerBids((previous) => ({ ...previous, [orderId]: bid }));
         }
         if (orderId != null && (input.action === 'announce' || input.action === 'recommend')) {

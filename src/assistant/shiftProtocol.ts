@@ -6,7 +6,7 @@ const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
 type ShiftEvent = Extract<AssistantBusEvent, { type: ClientWsMessage['type'] }>;
 
-function requireField(valid: boolean, field: string): void {
+function requireField(valid: boolean, field: string): asserts valid {
   if (!valid) throw new Error(`Некорректное поле ${field}`);
 }
 
@@ -14,25 +14,26 @@ function integer(value: unknown, min = 0, max = MAX_INT32): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
-function nullableInteger(value: unknown, max = MAX_INT32): boolean {
+function nullableInteger(value: unknown, max = MAX_INT32): value is number | null {
   return value === null || integer(value, 0, max);
 }
 
-function validTimestamp(value: unknown): boolean {
+export function validTimestamp(value: unknown): boolean {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return false;
   const iso = value.replace(' ', 'T') + '.000Z';
   const date = new Date(iso);
   return Number.isFinite(date.getTime()) && date.toISOString() === iso;
 }
 
-export function shiftFilters(filters: DriverFilters): DriverFilters {
-  requireField(filters != null, 'filters');
-  const { min_price, max_pickup_m, excluded_zones } = filters;
+export function shiftFilters(filters: unknown): DriverFilters {
+  requireField(typeof filters === 'object' && filters !== null && !Array.isArray(filters), 'filters');
+  const { min_price, max_pickup_m, excluded_zones } = filters as Record<string, unknown>;
   requireField(nullableInteger(min_price), 'filters.min_price');
   requireField(nullableInteger(max_pickup_m), 'filters.max_pickup_m');
-  requireField(Array.isArray(excluded_zones) && excluded_zones.length <= 100 &&
-    [...excluded_zones].every(zone => integer(zone, 0, MAX_SAFE)), 'filters.excluded_zones');
-  return { min_price, max_pickup_m, excluded_zones: [...excluded_zones] };
+  requireField(Array.isArray(excluded_zones) && excluded_zones.length <= 100, 'filters.excluded_zones');
+  const zones = Array.from(excluded_zones as unknown[]);
+  requireField(zones.every(zone => integer(zone, 0, MAX_SAFE)), 'filters.excluded_zones');
+  return { min_price, max_pickup_m, excluded_zones: zones };
 }
 
 export function shiftEconomics(value: unknown): DriverEconomics {

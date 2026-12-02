@@ -60,7 +60,8 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
   const feedId = JSON.parse(first.send.mock.calls[1][0]).event_id;
   const recommendation = {
     type: 'assistant_message', reply_to_event_id: feedId, ts,
-    payload: { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендую 250 ₽' },
+    payload: { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендую 250 ₽',
+      speak: true, has_audio: false, audio_mime: null },
   };
   first.reply(recommendation);
   first.onerror?.();
@@ -73,7 +74,7 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
     expect.objectContaining({ type: 'shift_start', ts: resumedTs }),
     expect.objectContaining({ type: 'feed_update', ts: resumedTs }),
   ]);
-  second.reply({ ...recommendation, ts: resumedTs });
+  second.reply(recommendation);
   expect(api.say).toHaveBeenCalledTimes(1);
 
   bridge.onEvent({
@@ -87,10 +88,11 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
     ...reply, type: 'state_sync', payload: { driver_decision: { order_id: 1, decision: 'accept', bid: 220 } },
   });
   second.reply({
-    ...reply, type: 'assistant_message', payload: { action: 'info', order_id: 1, bid: 220, text: 'Беру заказ' },
+    ...reply, type: 'assistant_message',
+    payload: { ...recommendation.payload, action: 'info', bid: 220, text: 'Беру заказ' },
   });
-  expect(api.syncState.mock.lastCall?.[0].driver_decision).toBeUndefined();
-  expect(api.say.mock.lastCall?.[0].text).toContain('Отклик на заказ не отправлен');
+  expect(api.syncState).not.toHaveBeenCalled();
+  expect(api.say.mock.lastCall?.[0].text).toBe('Беру заказ');
 
   second.onclose?.();
   expect(status.mock.lastCall?.[0]).toBe('disconnected');
@@ -134,4 +136,154 @@ it('omits incomplete economics and keeps a rejected feed out of reconnect snapsh
   expect(socket.send).toHaveBeenCalledTimes(2);
   expect(start().send.mock.calls.map(([message]) => JSON.parse(message).event_id))
     .toEqual(['1:start', '1:feed']);
+});
+
+const ts = '2026-03-14 18:00:00';
+const assistantMessage = {
+  type: 'assistant_message', ts, reply_to_event_id: '1:event',
+  payload: { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендация',
+    speak: false, has_audio: false, audio_mime: null },
+};
+
+function connectedBridge() {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const api = {
+    say: vi.fn<AssistantApi['say']>(),
+    markSkipped: vi.fn<AssistantApi['markSkipped']>(),
+    syncState: vi.fn<AssistantApi['syncState']>(),
+    log: vi.fn(),
+  };
+  const error = vi.fn();
+  const bridge = new WsAssistantBridge(vi.fn(), error);
+  bridge.connect('wss://test.invalid/ws/shift', () => ts);
+  const socket = TestSocket.latest;
+  socket.open();
+  bridge.onEvent({
+    type: 'shift_start', ts, event_id: 'start', shift_id: 1, driver_id: 1,
+    driver_zone: null, passenger_in_car: false,
+    filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
+  }, api);
+  return { api, error, socket, bridge };
+}
+
+it('deduplicates identical normalized replies and accepts changed bids and distinct replies to one event', () => {
+  const { api, socket } = connectedBridge();
+  socket.reply(assistantMessage);
+  socket.reply({ extra: true, ...assistantMessage, payload: { ...assistantMessage.payload, extra: true } });
+  socket.reply({ ...assistantMessage, payload: { ...assistantMessage.payload, bid: 251.5 } });
+  socket.reply({ ...assistantMessage, payload: {
+    ...assistantMessage.payload, action: 'new_action', order_id: null, bid: null, text: 'Справка',
+  } });
+  socket.reply({ ...assistantMessage, payload: { ...assistantMessage.payload, bid: null } });
+  expect(api.say.mock.calls.map(([input]) => input)).toEqual([
+    { action: 'recommend', order_id: 1, bid: 250, text: 'Рекомендация', speak: false, ts },
+    { action: 'recommend', order_id: 1, bid: 251.5, text: 'Рекомендация', speak: false, ts },
+    { action: 'new_action', order_id: null, bid: null, text: 'Справка', speak: false, ts },
+    { action: 'recommend', order_id: 1, bid: null, text: 'Рекомендация', speak: false, ts },
+  ]);
+});
+
+it('preserves skipped items and handles an empty array and replies without correlation', () => {
+  const { api, socket } = connectedBridge();
+  const items = [{ order_id: 10, reason: 'исходная причина' }, { order_id: 11, reason: 'другая' }];
+  socket.reply({ type: 'orders_skipped', ts, payload: { items: [] } });
+  socket.reply({ type: 'orders_skipped', ts, payload: { items } });
+  expect(api.markSkipped.mock.calls).toEqual([[[], ts], [items, ts]]);
+});
+
+it('applies validated filters and skips, without treating a bid or accept as removal', () => {
+  const { api, socket, bridge } = connectedBridge();
+  const filters = { min_price: 0, max_pickup_m: null, excluded_zones: [4] };
+  const skip = { decision: 'skip', bid: null, order_id: 3 };
+  const state = { type: 'state_sync', ts, reply_to_event_id: '1:event' };
+  socket.reply({ ...state, payload: { filters, passenger_in_car: true, extra: 'ignored' } });
+  socket.reply({ ...state, payload: { driver_decision: { order_id: 1, decision: 'bid', bid: 100 } } });
+  socket.reply({ ...state, payload: { driver_decision: { order_id: 2, decision: 'accept', bid: null } } });
+  socket.reply({ ...state, payload: { driver_decision: skip } });
+  socket.reply({ ...state, payload: { shift_active: false } });
+  expect(api.syncState.mock.calls).toEqual([
+    [{ filters, passenger_in_car: true, driver_decision: undefined }],
+    [{ filters: undefined, passenger_in_car: undefined, driver_decision: skip }],
+  ]);
+  bridge.onEvent({
+    type: 'feed_update', ts, event_id: 'feed', driver_zone: null, radius_m: 0,
+    added_order_ids: [1, 2, 3], removed_order_ids: [], orders: [1, 2, 3].map(order_id => ({
+      order_id, pickup_m: 0, from_zone: null, to_zone: null, trip_distance_m: null,
+      trip_duration_s: null, passenger_price: null, recommended_price: null, created_ts: null,
+    })),
+  }, api);
+  const feed = JSON.parse(socket.send.mock.lastCall![0]);
+  expect(feed.payload.orders.map((order: { order_id: number }) => order.order_id)).toEqual([1, 2]);
+});
+
+it('handles error without ts or reply ID, with no raw server content in diagnostics', () => {
+  const { api, socket, error } = connectedBridge();
+  socket.reply({ type: 'error', payload: { code: 'sensitive-value', message: 'sensitive-value' } });
+  expect(error.mock.calls).toEqual([['Buddee вернул ошибку обработки команды.']]);
+  socket.reply(assistantMessage);
+  expect(api.say).toHaveBeenCalledOnce();
+});
+
+it('ignores unsupported message types and stale replies', () => {
+  const { api, socket, error } = connectedBridge();
+  socket.reply({ type: 'future_message', payload: { future: true } });
+  socket.reply({ ...assistantMessage, reply_to_event_id: '0:event' });
+  expect(error).not.toHaveBeenCalled();
+  expect(api.say).not.toHaveBeenCalled();
+  socket.reply(assistantMessage);
+  expect(api.say).toHaveBeenCalledOnce();
+});
+
+const invalidReplies: [string, unknown][] = [
+  ['конверта', null],
+  ['конверта', []],
+  ['type', { ...assistantMessage, type: 4 }],
+  ['reply_to_event_id', { ...assistantMessage, reply_to_event_id: 'a'.repeat(129) }],
+  ['reply_to_event_id', { ...assistantMessage, reply_to_event_id: null }],
+  ['ts', { ...assistantMessage, ts: undefined }],
+  ['ts', { ...assistantMessage, ts: '2026-02-30 18:00:00' }],
+  ['payload', { ...assistantMessage, payload: [] }],
+  ['payload.action', { ...assistantMessage, payload: { ...assistantMessage.payload, action: false } }],
+  ['payload.order_id', { ...assistantMessage, payload: { ...assistantMessage.payload, order_id: 0 } }],
+  ['payload.bid', { ...assistantMessage, payload: { ...assistantMessage.payload, bid: -1 } }],
+  ['payload.bid', { ...assistantMessage, payload: { ...assistantMessage.payload, bid: 2_147_483_648 } }],
+  ['payload.text', { ...assistantMessage, payload: { ...assistantMessage.payload, text: null } }],
+  ['payload.speak', { ...assistantMessage, payload: { ...assistantMessage.payload, speak: 'false' } }],
+  ['payload.has_audio', { ...assistantMessage, payload: { ...assistantMessage.payload, has_audio: true } }],
+  ['payload.audio_mime', { ...assistantMessage, payload: { ...assistantMessage.payload, audio_mime: 'audio/wav' } }],
+  ['reason', { type: 'orders_skipped', ts, payload: {
+    items: [{ order_id: 1, reason: 'valid' }, { order_id: 2, reason: 3 }],
+  } }],
+  ['filters.max_pickup_m', { type: 'state_sync', ts, payload: {
+    filters: { min_price: 0, max_pickup_m: -1, excluded_zones: [] },
+  } }],
+  ['driver_decision.order_id', { type: 'state_sync', ts, payload: {
+    driver_decision: { order_id: 1.5, decision: 'skip', bid: null },
+  } }],
+  ['driver_decision.decision', { type: 'state_sync', ts, payload: {
+    driver_decision: { order_id: 1, decision: 'unknown', bid: null },
+  } }],
+  ['driver_decision.bid', { type: 'state_sync', ts, payload: {
+    driver_decision: { order_id: 1, decision: 'bid', bid: 10.5 },
+  } }],
+  ['payload.message', { type: 'error', payload: { code: 'invalid', message: 0 } }],
+];
+
+it.each(invalidReplies)('rejects invalid %s and continues processing', (field, reply) => {
+  const { api, socket, error } = connectedBridge();
+  socket.onmessage?.({ data: JSON.stringify(reply) });
+  expect(error).toHaveBeenCalledWith(expect.stringContaining(field));
+  expect(api.say).not.toHaveBeenCalled();
+  expect(api.syncState).not.toHaveBeenCalled();
+  expect(api.markSkipped).not.toHaveBeenCalled();
+  socket.reply(assistantMessage);
+  expect(api.say).toHaveBeenCalledOnce();
+});
+
+it('recovers after malformed JSON without exposing the raw frame', () => {
+  const { api, socket, error } = connectedBridge();
+  socket.onmessage?.({ data: '{sensitive-value' });
+  expect(error.mock.calls).toEqual([['Некорректное сообщение от Buddee: Некорректный JSON']]);
+  socket.reply(assistantMessage);
+  expect(api.say).toHaveBeenCalledOnce();
 });

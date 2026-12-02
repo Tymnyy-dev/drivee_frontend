@@ -1,6 +1,7 @@
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
-import type { ClientWsMessage, DriverEconomics, ServerWsMessage } from '../types/ws';
+import type { ClientWsMessage, DriverEconomics } from '../types/ws';
 import { encodeShiftMessage, makeShiftMessage, shiftEconomics, shiftFilters } from './shiftProtocol';
+import { parseShiftReply } from './shiftReplies';
 
 export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -15,8 +16,7 @@ export class WsAssistantBridge implements AssistantPlugin {
   private notification: Snapshot<'notification'> | null = null;
   private shiftGeneration = 0;
   private decisions = new Set<number>();
-  private recommendedOrders = new Set<number>();
-  private decisionReply: { eventId: string; text: string } | null = null;
+  private readonly recentAssistantMessages = new Set<string>();
 
   constructor(
     private readonly onStatus: (status: WsConnectionStatus, detail?: string) => void,
@@ -80,8 +80,7 @@ export class WsAssistantBridge implements AssistantPlugin {
   reset(): void {
     this.shiftGeneration += 1;
     this.clearSnapshots();
-    this.recommendedOrders.clear();
-    this.decisionReply = null;
+    this.recentAssistantMessages.clear();
   }
 
   private clearSnapshots(): void {
@@ -150,57 +149,54 @@ export class WsAssistantBridge implements AssistantPlugin {
   }
 
   private receive(raw: string): void {
+    let msg;
     try {
-      const msg = JSON.parse(raw) as ServerWsMessage;
-      if (msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`)) return;
-      const api = this.api;
-      if (!api) return;
-      switch (msg.type) {
-        case 'assistant_message': {
-          const { action, order_id } = msg.payload;
-          if (action === 'recommend' && order_id != null) {
-            if (this.recommendedOrders.has(order_id)) return;
-            this.recommendedOrders.add(order_id);
-          }
-          const decisionReply = this.decisionReply;
-          this.decisionReply = null;
-          const text = decisionReply && decisionReply.eventId === msg.reply_to_event_id
-            ? decisionReply.text : msg.payload.text;
-          api.say({ ...msg.payload, text, ts: msg.ts });
-          break;
+      msg = parseShiftReply(raw);
+    } catch (error) {
+      this.onError(`Некорректное сообщение от Buddee: ${(error as Error).message}`);
+      return;
+    }
+    if (!msg || (msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`))) return;
+    if (msg.type === 'error') {
+      // The server error can contain input or credentials. Do not display its raw fields.
+      this.onError('Buddee вернул ошибку обработки команды.');
+      return;
+    }
+
+    const api = this.api;
+    if (!api) return;
+    switch (msg.type) {
+      case 'assistant_message': {
+        const key = JSON.stringify(msg);
+        if (this.recentAssistantMessages.has(key)) return;
+        this.recentAssistantMessages.add(key);
+        if (this.recentAssistantMessages.size > 128) {
+          const oldest = this.recentAssistantMessages.values().next();
+          if (!oldest.done) this.recentAssistantMessages.delete(oldest.value);
         }
-        case 'orders_skipped':
-          api.markSkipped(msg.payload.items, msg.ts);
-          break;
-        case 'state_sync': {
-          const { driver_decision, filters, passenger_in_car } = msg.payload;
-          if (this.shift && filters) this.shift.payload.filters = filters;
-          if (this.shift && passenger_in_car !== undefined) this.shift.payload.passenger_in_car = passenger_in_car;
-          if (driver_decision) {
-            const { order_id, decision, bid } = driver_decision;
-            if (msg.reply_to_event_id) {
-              const intent = decision === 'bid' ? `ставка ${bid} ₽` : 'принятие';
-              if (decision !== 'skip') {
-                this.decisionReply = {
-                  eventId: msg.reply_to_event_id,
-                  text: `Buddee распознал команду для заказа №${order_id}: ${intent}. Отклик на заказ не отправлен.`,
-                };
-              }
-            }
-            this.decisions.add(order_id);
-            if (this.feed) this.feed.payload.orders = this.feed.payload.orders.filter(order => order.order_id !== order_id);
-            if (this.notification?.payload.order_id === order_id) this.notification = null;
-          }
-          api.syncState({ filters, passenger_in_car, driver_decision:
-            driver_decision?.decision === 'skip' ? driver_decision : undefined });
-          break;
-        }
-        case 'error':
-          this.onError(`${msg.payload.code}: ${msg.payload.message}`);
-          break;
+        const { action, order_id, bid, text, speak } = msg.payload;
+        api.say({ action, order_id, bid, text, speak, ts: msg.ts });
+        break;
       }
-    } catch {
-      this.onError('Некорректное сообщение от Buddee');
+      case 'orders_skipped':
+        api.markSkipped(msg.payload.items, msg.ts);
+        break;
+      case 'state_sync': {
+        const { driver_decision, filters, passenger_in_car } = msg.payload;
+        if (this.shift && filters) this.shift.payload.filters = filters;
+        if (this.shift && passenger_in_car !== undefined) this.shift.payload.passenger_in_car = passenger_in_car;
+
+        const skip = driver_decision?.decision === 'skip' ? driver_decision : undefined;
+        if (skip) {
+          this.decisions.add(skip.order_id);
+          if (this.feed) this.feed.payload.orders = this.feed.payload.orders.filter(order => order.order_id !== skip.order_id);
+          if (this.notification?.payload.order_id === skip.order_id) this.notification = null;
+        }
+        if (skip || filters || passenger_in_car !== undefined) {
+          api.syncState({ filters, passenger_in_car, driver_decision: skip });
+        }
+        break;
+      }
     }
   }
 }
