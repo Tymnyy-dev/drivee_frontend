@@ -1,5 +1,6 @@
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
+import { parseMockFilterCommand } from './mockFilterCommands';
 
 function formatPriceRub(price: number | null): string {
   return price != null ? `${price} ₽` : 'цена не указана';
@@ -202,15 +203,10 @@ export class MockAssistant implements AssistantPlugin {
     activeNotifId: number | null
   ): void {
     const text = rawText.trim().toLowerCase();
-    const zoneCommand = /^(исключи зону|не предлагай заказы в зону|верни зону)(?:\s+(.*)|$)/.exec(
-      text.replace(/\s+/g, ' '),
-    );
-    if (zoneCommand) {
-      const [, command, argument] = zoneCommand;
-      const digits = /^(\d+)[.!?]?$/.exec(argument ?? '');
-      const zone = digits ? Number(digits[1]) : NaN;
-      const reply = Number.isSafeInteger(zone)
-        ? this.updateExcludedZone(zone, command !== 'верни зону', api)
+    const filterCommand = parseMockFilterCommand(rawText);
+    if (filterCommand?.kind === 'zone') {
+      const reply = filterCommand.value !== undefined
+        ? this.updateExcludedZone(filterCommand.value, filterCommand.exclude, api)
         : 'Укажите номер зоны целым неотрицательным числом';
       api.say({ action: 'info', text: reply, speak: !this.passengerInCar, ts });
       return;
@@ -267,9 +263,8 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    const minPriceMatch = text.match(/(?:от|минимум)\s+(\d+)\s*(?:р|руб)?/);
-    if (minPriceMatch) {
-      const minPrice = Number(minPriceMatch[1]);
+    if (filterCommand?.kind === 'price') {
+      const minPrice = filterCommand.value;
       this.filters = { ...this.filters, min_price: minPrice };
       api.syncState({ filters: this.filters });
       api.say({
@@ -281,10 +276,8 @@ export class MockAssistant implements AssistantPlugin {
       return;
     }
 
-    const maxDistMatch = text.match(/(?:до|дальше)\s+(\d+(?:[.,]\d+)?)\s*(?:км|м)?/);
-    if (maxDistMatch) {
-      const rawNum = Number(maxDistMatch[1].replace(',', '.'));
-      const meters = text.includes('м') && !text.includes('км') ? rawNum : Math.round(rawNum * 1000);
+    if (filterCommand?.kind === 'distance') {
+      const meters = filterCommand.value;
       this.filters = { ...this.filters, max_pickup_m: meters };
       api.syncState({ filters: this.filters });
       api.say({

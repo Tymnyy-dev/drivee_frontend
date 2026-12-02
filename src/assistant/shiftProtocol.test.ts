@@ -45,6 +45,14 @@ it.each(cases)('serializes only contract fields for %j', (event, payload) => {
   });
 });
 
+it('preserves number words in a driver utterance on the wire', () => {
+  const text = 'не дальше пятисот метров';
+  const message = makeShiftMessage({ ...speech, order_id: undefined, text });
+  expect(JSON.parse(encodeShiftMessage(message, 1))).toEqual({
+    type: 'driver_utterance', event_id: '1:event', ts, payload: { text },
+  });
+});
+
 it('preserves the outer notification price and accepts a null nested order', () => {
   expect(makeShiftMessage({ ...notification, price: 0 }).payload).toMatchObject({
     price: 0, order: { passenger_price: 0 },

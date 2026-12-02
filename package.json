@@ -14,7 +14,8 @@
     "motion": "^14.14.0",
     "papaparse": "^5.5.2",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "vosk-browser": "0.0.8"
   },
   "devDependencies": {
     "@types/papaparse": "^5.3.16",

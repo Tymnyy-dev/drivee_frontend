@@ -1,0 +1,48 @@
+import { expect, it } from 'vitest';
+import source from './voskCapture.worklet.js?raw';
+
+function capture(pauseMs: number) {
+  type Captured = { type: string; samples?: Float32Array; reason?: string };
+  const events: Captured[] = [];
+  const clock = { frame: 0 };
+  const create = new Function('AudioWorkletProcessor', 'sampleRate', 'clock', 'registerProcessor',
+    source.replaceAll('currentFrame', 'clock.frame') + '\nreturn VoskCapture;');
+  const Capture = create(class {
+    port = { onmessage: null, postMessage: (event: Captured) => events.push(event) };
+  }, 16000, clock, () => {});
+  const node = new Capture({ processorOptions: { pauseMs } });
+  return {
+    events,
+    feed(value: number, blocks: number) {
+      for (let i = 0; i < blocks; i++) {
+        node.process([[new Float32Array(128).fill(value)]]);
+        clock.frame += 128;
+      }
+    },
+    stop: () => node.port.onmessage({ data: 'flush' }),
+  };
+}
+
+it('retains an internal pause and flushes the remaining samples before signalling the endpoint', () => {
+  const input = capture(250);
+  input.feed(.1, 25);
+  input.feed(0, 15);
+  expect(input.events.some(event => event.type === 'flushed')).toBe(false);
+  input.feed(.1, 25);
+  input.feed(0, 45);
+  expect(input.events.at(-1)).toMatchObject({ type: 'flushed', reason: 'pause' });
+  const samples = input.events.flatMap(event => event.samples ? Array.from(event.samples) : []);
+  expect(samples.filter(sample => sample > 0)).toHaveLength(50 * 128);
+  input.stop();
+  expect(input.events.filter(event => event.type === 'flushed')).toHaveLength(1);
+});
+
+it('supports manual flushing and leaves early pause detection disabled with zero', () => {
+  const input = capture(0);
+  input.feed(.1, 23);
+  input.feed(0, 100);
+  expect(input.events.some(event => event.type === 'flushed')).toBe(false);
+  input.stop();
+  expect(input.events.at(-2)?.samples?.length).toBe(384);
+  expect(input.events.at(-1)).toMatchObject({ type: 'flushed', reason: 'manual' });
+});

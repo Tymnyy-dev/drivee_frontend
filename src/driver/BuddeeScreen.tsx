@@ -31,6 +31,8 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
   const started = sim.shiftPhase === 'active';
   const ended = sim.shiftPhase === 'ended';
   const listening = sim.isListening;
+  const micLabel = sim.voiceStatus === 'requesting' || sim.voiceStatus === 'processing'
+    ? 'Отменить распознавание' : listening ? 'Выключить микрофон' : 'Включить микрофон';
   const recommendedIds = getRecommendedIds(sim);
   const orders = sim.feedOrders.filter((order) => !sim.decisionsByOrder[order.order_id]);
   const recommended = orders.filter((order) => recommendedIds.has(order.order_id));
@@ -89,10 +91,15 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
       </div>
       <footer className="buddee-footer">
         {sim.voiceError && <p role="alert">{sim.voiceError}</p>}
+        {sim.voiceStatus === 'preparing' && <p role="status">Загрузка модели Vosk…</p>}
+        {sim.voiceStatus === 'ready' && <p role="status">Голос готов</p>}
+        {sim.voiceStatus === 'requesting' && <p role="status">Ожидание разрешения микрофона…</p>}
+        {sim.voiceStatus === 'processing' && <p role="status">Обработка речи…</p>}
         <button type="button" className="buddee-link" onClick={onBack}>К заказам</button>
         {listening || (started && !ended) ? (
-          <button type="button" className="buddee-primary" onClick={() => void sim.toggleMicrophone()}>
-            <Mic size={20} /> {listening ? 'Выключить микрофон' : 'Включить микрофон'}
+          <button type="button" className="buddee-primary" onClick={() => void sim.toggleMicrophone()}
+            disabled={sim.voiceStatus === 'preparing'}>
+            <Mic size={20} /> {sim.voiceStatus === 'idle' || sim.voiceStatus === 'error' ? 'Подготовить голос' : micLabel}
           </button>
         ) : ended ? (
           <button type="button" className="buddee-primary" onClick={onBack}>Готово</button>

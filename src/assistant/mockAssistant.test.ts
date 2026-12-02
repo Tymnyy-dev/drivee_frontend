@@ -36,6 +36,39 @@ function order(order_id: number, from_zone: number, to_zone: number): OrderSnaps
   };
 }
 
+it('applies natural numeric filter commands without changing the supplied utterance', () => {
+  const { api, command } = setup();
+  const cases = [
+    ['минимальная цена триста рублей', { min_price: 300 }],
+    ['минимум триста рублей', { min_price: 300 }],
+    ['не предлагай заказы дешевле трёхсот рублей', { min_price: 300 }],
+    ['не предлагай заказы дальше двух километров', { max_pickup_m: 2000 }],
+    ['максимальная подача полтора километра', { max_pickup_m: 1500 }],
+    ['не дальше пятисот метров', { max_pickup_m: 500 }],
+    ['не дальше 1,25 км', { max_pickup_m: 1250 }],
+    ['до 650 м', { max_pickup_m: 650 }],
+    ['исключи зону тридцать семь', { excluded_zones: [12, 37] }],
+    ['верни зону тридцать семь', { excluded_zones: [12] }],
+  ] as const;
+  for (const [transcript, patch] of cases) {
+    command(transcript);
+    expect(api.syncState).toHaveBeenLastCalledWith({ filters: expect.objectContaining(patch) });
+  }
+  expect(api.syncState).toHaveBeenCalledTimes(cases.length);
+  command('сбрось фильтры');
+  expect(api.syncState).toHaveBeenLastCalledWith({ filters: {
+    min_price: null, max_pickup_m: null, excluded_zones: [],
+  } });
+});
+
+it('leaves incidental number words and the observed Vosk substitution outside command normalization', () => {
+  const { api, command } = setup();
+  command('из ключи зону тридцать семь');
+  command('я говорю о расстоянии до двух километров');
+  command('не дальше два три километра');
+  expect(api.syncState).not.toHaveBeenCalled();
+});
+
 it('excludes once, accepts the synonym, restores the zone, and preserves other filters', () => {
   const { api, command } = setup();
   command('исключи зону 37');

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Mic, MicOff, Send, UserCheck, Volume2, VolumeX } from 'lucide-react';
+import type { VoskVoiceState } from '../voice/voskVoiceInput';
 
 interface DriverInputBarProps {
   isListening: boolean;
@@ -7,13 +8,12 @@ interface DriverInputBarProps {
   voiceError: string | null;
   passengerInCar: boolean;
   soundEnabled: boolean;
-  processLocally: boolean;
-  assistantMode: 'mock' | 'ws';
+  voiceStatus: VoskVoiceState;
+  onPrepareVoice: () => void;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
   onTogglePassenger: () => void;
   onToggleSound: () => void;
-  onToggleProcessLocally: () => void;
 }
 
 const QUICK_COMMANDS = ['бери', 'ставь 500', 'пропусти', 'только от 300', 'не дальше 2 км', 'сбрось фильтры'];
@@ -24,13 +24,12 @@ export function DriverInputBar({
   voiceError,
   passengerInCar,
   soundEnabled,
-  processLocally,
-  assistantMode,
+  voiceStatus,
+  onPrepareVoice,
   onToggleMic,
   onSendText,
   onTogglePassenger,
   onToggleSound,
-  onToggleProcessLocally,
 }: DriverInputBarProps) {
   const [text, setText] = useState('');
 
@@ -41,6 +40,14 @@ export function DriverInputBar({
     setText('');
   };
 
+  const micLabel = voiceStatus === 'requesting' || voiceStatus === 'processing'
+    ? 'Отменить' : isListening ? 'Стоп' : 'Голос';
+  const canPrepare = voiceStatus === 'idle' || voiceStatus === 'error';
+  const voiceStatusText = {
+    idle: '', error: '', preparing: 'Загрузка модели Vosk…', ready: 'Голос готов',
+    requesting: 'Ожидание разрешения микрофона…', listening: 'Vosk слушает', processing: 'Обработка речи…',
+  }[voiceStatus];
+
   return (
     <footer className="input-bar">
       {(interimSpeech || voiceError) && (
@@ -48,6 +55,7 @@ export function DriverInputBar({
           {voiceError || `Распознавание: «${interimSpeech}»`}
         </div>
       )}
+      {voiceStatusText && <div role="status">{voiceStatusText}</div>}
 
       <div className="quick-chips">
         <button
@@ -70,14 +78,13 @@ export function DriverInputBar({
           {soundEnabled ? 'Озвучка вкл' : 'Без звука'}
         </button>
 
-        {assistantMode === 'mock' && (
+        {canPrepare && (
           <button
             type="button"
-            className={`btn btn-chip ${processLocally ? 'active' : ''}`}
-            onClick={onToggleProcessLocally}
-            title="MDN SpeechRecognition.processLocally — локальное распознавание на устройстве"
+            className="btn btn-chip"
+            onClick={onPrepareVoice}
           >
-            processLocally: {processLocally ? 'вкл' : 'выкл'}
+            {voiceStatus === 'error' ? 'Повторить подготовку голоса' : 'Подготовить голос'}
           </button>
         )}
 
@@ -98,10 +105,12 @@ export function DriverInputBar({
           type="button"
           className={`mic-btn ${isListening ? 'listening' : ''}`}
           onClick={onToggleMic}
-          title={isListening ? 'Остановить запись' : 'Говорить голосом'}
+          title={micLabel}
+          aria-label={micLabel}
+          disabled={canPrepare || voiceStatus === 'preparing'}
         >
           {isListening ? <MicOff size={18} /> : <Mic size={18} />}
-          <span className="hide-mobile">{isListening ? 'Стоп' : 'Голос'}</span>
+          <span className="hide-mobile">{micLabel}</span>
         </button>
 
         <input

@@ -43,11 +43,10 @@ export function DriverApp({ panelOpen, onTogglePanel }: { panelOpen: boolean; on
             onUpdateFilters={sim.updateFilters}
             isListening={sim.isListening} interimSpeech={sim.interimSpeech}
             voiceError={sim.voiceError} passengerInCar={sim.passengerInCar}
-            soundEnabled={sim.soundEnabled} processLocally={sim.processLocally}
-            assistantMode={sim.assistantMode} onToggleMic={() => void sim.toggleMicrophone()}
+            soundEnabled={sim.soundEnabled} voiceStatus={sim.voiceStatus}
+            onPrepareVoice={() => void sim.prepareVoice()} onToggleMic={() => void sim.toggleMicrophone()}
             onSendText={sim.sendDriverText} onTogglePassenger={sim.togglePassenger}
             onToggleSound={() => sim.setSoundEnabled((enabled) => !enabled)}
-            onToggleProcessLocally={() => sim.setProcessLocally((enabled) => !enabled)}
             mobileHidden={false} />} />
         )}
       </div>

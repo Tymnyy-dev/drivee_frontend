@@ -22,7 +22,7 @@ import type {
 } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
 import { SpeechOutputController } from '../voice/speechOutput';
-import { WebSpeechVoiceInput, type VoiceInput } from '../voice/voiceInput';
+import { VoskVoiceInput, type VoskVoiceState } from '../voice/voskVoiceInput';
 
 export type AssistantMode = 'mock' | 'ws';
 
@@ -60,7 +60,6 @@ export function useShiftSimulator() {
   });
   const { filters, passenger_in_car: passengerInCar } = driverState;
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [processLocally, setProcessLocally] = useState(false);
 
   const [skippedOrders, setSkippedOrders] = useState<SkippedOrderItem[]>([]);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
@@ -73,6 +72,7 @@ export function useShiftSimulator() {
   const [wsError, setWsError] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<VoskVoiceState>('idle');
   const [interimSpeech, setInterimSpeech] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
@@ -81,7 +81,8 @@ export function useShiftSimulator() {
   const mockAssistantRef = useRef<MockAssistant>(new MockAssistant());
   const wsBridgeRef = useRef<WsAssistantBridge | null>(null);
   const speechOutRef = useRef<SpeechOutputController>(new SpeechOutputController());
-  const voiceInputRef = useRef<VoiceInput | null>(null);
+  const voiceInputRef = useRef<VoskVoiceInput | null>(null);
+  const voiceCommandRef = useRef<(text: string, realTs: string) => void>(() => {});
 
   const nextEventIdxRef = useRef(0);
   const prevOrderIdsRef = useRef<number[]>([]);
@@ -261,7 +262,8 @@ export function useShiftSimulator() {
       wsBridgeRef.current = null;
       bridge.disconnect();
       speechOutRef.current.stopAll();
-      voiceInputRef.current?.cancel();
+      voiceInputRef.current?.dispose();
+      voiceInputRef.current = null;
     };
   }, [setIsPlaying]);
 
@@ -732,38 +734,42 @@ export function useShiftSimulator() {
     updateDriverSettings({ passenger_in_car: !driverStateRef.current.passenger_in_car });
   }, [updateDriverSettings]);
 
-  const toggleMicrophone = useCallback(async () => {
-    setVoiceError(null);
-    speechOutRef.current.unlock();
+  useEffect(() => {
+    voiceCommandRef.current = sendDriverText;
+  }, [sendDriverText]);
 
-    if (isListening) {
-      voiceInputRef.current?.stop();
-      return;
-    }
-
-    // Barge-in: stop assistant voice when driver starts talking
-    speechOutRef.current.stopAll();
-
-    const webSpeech = new WebSpeechVoiceInput(
-      {
-        onStateChange: setIsListening,
-        onInterimText: setInterimSpeech,
-        onError: setVoiceError,
-        onFinalText: (text, realTs) => {
-          sendDriverText(text, realTs);
-        },
+  const prepareVoice = useCallback(() => {
+    voiceInputRef.current ??= new VoskVoiceInput({
+      onStatus: (status) => {
+        setVoiceStatus(status);
+        setIsListening(status === 'listening');
       },
-      processLocally
-    );
-    if (!webSpeech.isSupported()) {
-      setVoiceError(
-        'Распознавание речи браузером недоступно. Используйте текстовое поле.'
-      );
+      onInterimText: setInterimSpeech,
+      onError: (message) => setVoiceError(message || null),
+      onFinalText: (text, realTs) => voiceCommandRef.current(text, realTs),
+    });
+    return voiceInputRef.current.prepare();
+  }, []);
+
+  const toggleMicrophone = useCallback(async () => {
+    const voice = voiceInputRef.current;
+    if (!voice || voice.state === 'idle' || voice.state === 'error') {
+      await prepareVoice();
       return;
     }
-    voiceInputRef.current = webSpeech;
-    await webSpeech.start();
-  }, [isListening, processLocally, sendDriverText]);
+    if (voice.state === 'requesting' || voice.state === 'processing') {
+      voice.cancel();
+      return;
+    }
+    if (voice.state === 'listening') {
+      voice.stop();
+      return;
+    }
+    if (voice.state !== 'ready') return;
+    speechOutRef.current.unlock();
+    speechOutRef.current.stopAll();
+    await voice.start();
+  }, [prepareVoice]);
 
   const connectWs = useCallback(() => {
     if (assistantModeRef.current !== 'ws') return;
@@ -777,6 +783,7 @@ export function useShiftSimulator() {
 
   const selectAssistantMode = useCallback((mode: AssistantMode) => {
     if (mode === assistantModeRef.current) return;
+    voiceInputRef.current?.cancel();
     wsBridgeRef.current?.disconnect();
     wsBridgeRef.current?.reset();
     setIsPlaying(false);
@@ -833,8 +840,6 @@ export function useShiftSimulator() {
     passengerInCar,
     soundEnabled,
     setSoundEnabled,
-    processLocally,
-    setProcessLocally,
     updateFilters,
     togglePassenger,
 
@@ -857,6 +862,8 @@ export function useShiftSimulator() {
     isListening,
     interimSpeech,
     voiceError,
+    voiceStatus,
+    prepareVoice,
     toggleMicrophone,
     sendDriverText,
     exportLogCsv,

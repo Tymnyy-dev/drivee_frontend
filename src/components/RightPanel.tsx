@@ -3,6 +3,7 @@ import { formatDistanceMeters } from '../core/time';
 import type { SkippedOrderItem, TranscriptItem } from '../types/simulator';
 import type { DriverFilters } from '../types/ws';
 import { DriverInputBar } from './DriverInputBar';
+import type { VoskVoiceState } from '../voice/voskVoiceInput';
 
 export type RightTab = 'transcript' | 'skipped';
 
@@ -18,13 +19,12 @@ interface RightPanelProps {
   voiceError: string | null;
   passengerInCar: boolean;
   soundEnabled: boolean;
-  processLocally: boolean;
-  assistantMode: 'mock' | 'ws';
+  voiceStatus: VoskVoiceState;
+  onPrepareVoice: () => void;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
   onTogglePassenger: () => void;
   onToggleSound: () => void;
-  onToggleProcessLocally: () => void;
   mobileHidden: boolean;
 }
 
@@ -40,13 +40,12 @@ export function RightPanel({
   voiceError,
   passengerInCar,
   soundEnabled,
-  processLocally,
-  assistantMode,
+  voiceStatus,
+  onPrepareVoice,
   onToggleMic,
   onSendText,
   onTogglePassenger,
   onToggleSound,
-  onToggleProcessLocally,
   mobileHidden,
 }: RightPanelProps) {
   const hasFilters =
@@ -204,13 +203,12 @@ export function RightPanel({
         voiceError={voiceError}
         passengerInCar={passengerInCar}
         soundEnabled={soundEnabled}
-        processLocally={processLocally}
-        assistantMode={assistantMode}
+        voiceStatus={voiceStatus}
+        onPrepareVoice={onPrepareVoice}
         onToggleMic={onToggleMic}
         onSendText={onSendText}
         onTogglePassenger={onTogglePassenger}
         onToggleSound={onToggleSound}
-        onToggleProcessLocally={onToggleProcessLocally}
       />
     </section>
   );

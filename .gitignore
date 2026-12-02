@@ -41,6 +41,12 @@ shifts_sample/
 /docs/browser-fixes-report.md
 /docs/real-ws-preflight-report.md
 /docs/production-config-report.md
+/docs/driver-auth-architecture.md
+/docs/voice-pipeline-audit.md
+/docs/vosk-integration-report.md
+/docs/vosk-optimization-report.md
+/public/voice-models/vosk-model-small-ru-0.22.tar.gz
+/.vosk-probe/
 /docs/data-audit.md
 /AI/
 /.codex/
