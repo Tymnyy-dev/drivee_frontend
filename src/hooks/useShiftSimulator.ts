@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MockAssistant } from '../assistant/mockAssistant';
+import { getInitialWsUrl } from '../assistant/wsConfig';
 import { WsAssistantBridge, type WsConnectionStatus } from '../assistant/wsAssistantBridge';
 import { loadCsvFilesFromFileList, loadSampleShiftDataset } from '../core/csvLoader';
 import { mergeDriverState, type DriverState } from '../core/driverState';
@@ -24,10 +25,6 @@ import { SpeechOutputController } from '../voice/speechOutput';
 import { WebSpeechVoiceInput, type VoiceInput } from '../voice/voiceInput';
 
 export type AssistantMode = 'mock' | 'ws';
-
-const DEFAULT_WS_URL = import.meta.env.DEV
-  ? 'wss://tymnyy.tw1.ru/ws/shift'
-  : 'ws://localhost:8080/ws/shift';
 
 function configuredEconomics(): unknown {
   const value = import.meta.env.VITE_BUDDEE_ECONOMICS;
@@ -71,7 +68,7 @@ export function useShiftSimulator() {
   const [decisionsByOrder, renderDecisions] = useState<Record<number, DriverDecision>>({});
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('mock');
-  const [wsUrl, setWsUrl] = useState(DEFAULT_WS_URL);
+  const [wsUrl, setWsUrl] = useState(getInitialWsUrl);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsError, setWsError] = useState<string | null>(null);
 

@@ -11,6 +11,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
+import { DEFAULT_WS_URL } from '../assistant/wsConfig';
 import { formatVirtualTs } from '../core/time';
 import type { AssistantMode } from '../hooks/useShiftSimulator';
 import type { LoadedShiftDataset } from '../types/dataset';
@@ -286,7 +287,7 @@ export function TopBar({
                 type="text"
                 value={wsUrl}
                 onChange={(e) => onSetWsUrl(e.target.value)}
-                placeholder="ws://localhost:8080/ws/shift"
+                placeholder={DEFAULT_WS_URL}
                 style={{ width: 220 }}
               />
               {wsStatus === 'connected' ? (
