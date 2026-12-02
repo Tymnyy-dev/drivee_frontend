@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
+    "dev:voice-native": "vite --host 127.0.0.1 --port 5173 --strictPort --mode voice-native",
+    "dev:voice-adaptive": "vite --host 127.0.0.1 --port 5174 --strictPort --mode voice-adaptive",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host",
     "test": "vitest run"

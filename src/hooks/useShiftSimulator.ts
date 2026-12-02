@@ -22,6 +22,7 @@ import type {
 } from '../types/simulator';
 import type { DriverFilters, OrderSnapshot } from '../types/ws';
 import { PiperSpeechOutput } from '../voice/piperSpeechOutput';
+import type { VoiceTiming } from '../voice/voiceInput';
 import { prepareVoiceEngines } from '../voice/prepareVoiceEngines';
 import { maySpeakReply } from '../voice/voiceReplyPolicy';
 import { VoskVoiceInput, type VoskVoiceState } from '../voice/voskVoiceInput';
@@ -87,9 +88,7 @@ export function useShiftSimulator() {
   const voicePreparationRef = useRef<Promise<void> | null>(null);
   const activeVoiceCommandRef = useRef<string | null>(null);
   const voiceInputRef = useRef<VoskVoiceInput | null>(null);
-  const voiceCommandRef = useRef<(text: string, realTs: string, orderId?: number, timing?: {
-    speechEnd?: number; final: number;
-  }) => void>(() => {});
+  const voiceCommandRef = useRef<(text: string, realTs: string, orderId?: number, timing?: VoiceTiming) => void>(() => {});
 
   const nextEventIdxRef = useRef(0);
   const prevOrderIdsRef = useRef<number[]>([]);
@@ -698,7 +697,7 @@ export function useShiftSimulator() {
   );
 
   const sendDriverText = useCallback(
-    (rawText: string, explicitRealTs?: string, orderId?: number, timing?: { speechEnd?: number; final: number }) => {
+    (rawText: string, explicitRealTs?: string, orderId?: number, timing?: VoiceTiming) => {
       const text = assistantModeRef.current === 'ws' ? rawText : rawText.trim();
       if (!text.trim() || !datasetRef.current) return;
       cancelSpeech();
@@ -706,6 +705,9 @@ export function useShiftSimulator() {
       activeVoiceCommandRef.current = commandId;
       if (timing?.speechEnd !== undefined) {
         performance.mark('buddee.voice.speech-end-estimated', { startTime: timing.speechEnd, detail: { commandId } });
+      }
+      if (timing?.manualStop !== undefined) {
+        performance.mark('buddee.voice.manual-stop', { startTime: timing.manualStop, detail: { commandId } });
       }
       if (timing) performance.mark('buddee.voice.vosk-final', { startTime: timing.final, detail: { commandId } });
 

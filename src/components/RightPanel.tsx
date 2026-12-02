@@ -3,6 +3,8 @@ import { formatDistanceMeters } from '../core/time';
 import type { SkippedOrderItem, TranscriptItem } from '../types/simulator';
 import type { DriverFilters } from '../types/ws';
 import { DriverInputBar } from './DriverInputBar';
+import { VoiceDiagnostics } from './VoiceDiagnostics';
+import { isVoiceTestProfile } from '../voice/voiceDiagnostics';
 import type { VoskVoiceState } from '../voice/voskVoiceInput';
 
 export type RightTab = 'transcript' | 'skipped';
@@ -197,6 +199,7 @@ export function RightPanel({
         )}
       </div>
 
+      {isVoiceTestProfile && <VoiceDiagnostics />}
       <DriverInputBar
         isListening={isListening}
         interimSpeech={interimSpeech}

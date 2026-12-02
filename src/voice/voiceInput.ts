@@ -1,8 +1,14 @@
 import { formatRealTs } from '../core/time';
 
+export interface VoiceTiming {
+  speechEnd?: number;
+  manualStop?: number;
+  final: number;
+}
+
 export interface VoiceInputCallbacks {
   onInterimText?: (text: string) => void;
-  onFinalText?: (text: string, realTs: string, timing?: { speechEnd?: number; final: number }) => void;
+  onFinalText?: (text: string, realTs: string, timing?: VoiceTiming) => void;
   onPcmChunk?: (chunk: ArrayBuffer) => void;
   onAudioStart?: () => void;
   onAudioEnd?: (realTs: string) => void;
