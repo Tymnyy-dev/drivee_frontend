@@ -46,7 +46,7 @@ export function useShiftSimulator() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlaying, renderPlaying] = useState(false);
   const [shiftPhase, setShiftPhase] = useState<'ready' | 'active' | 'ended'>('ready');
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [currentMs, setCurrentMs] = useState(0);
@@ -99,6 +99,7 @@ export function useShiftSimulator() {
   const ordersByIdRef = useRef<Map<number, OrderSnapshot>>(new Map());
   const datasetRef = useRef<LoadedShiftDataset | null>(null);
   const assistantModeRef = useRef<AssistantMode>('mock');
+  const playingRef = useRef(false);
   const speedRef = useRef<PlaybackSpeed>(1);
 
   soundEnabledRef.current = soundEnabled;
@@ -109,6 +110,11 @@ export function useShiftSimulator() {
     const id = `${prefix}_${eventSeqRef.current}`;
     eventSeqRef.current += 1;
     return id;
+  }, []);
+
+  const setIsPlaying = useCallback((playing: boolean) => {
+    playingRef.current = playing;
+    renderPlaying(playing);
   }, []);
 
   const setActiveNotification = useCallback((notification: ActiveNotification | null) => {
@@ -248,18 +254,19 @@ export function useShiftSimulator() {
     const bridge = new WsAssistantBridge((status, detail) => {
       setWsStatus(status);
       setWsError(detail ?? null);
-      if ((status === 'disconnected' || status === 'error') && assistantModeRef.current === 'ws') {
+      if (status !== 'connected' && assistantModeRef.current === 'ws') {
         setIsPlaying(false);
       }
     }, setWsError, economics);
     wsBridgeRef.current = bridge;
 
     return () => {
+      wsBridgeRef.current = null;
       bridge.disconnect();
       speechOutRef.current.stopAll();
       voiceInputRef.current?.cancel();
     };
-  }, []);
+  }, [setIsPlaying]);
 
   const dispatchToAssistant = useCallback((event: AssistantBusEvent) => {
     if (event.type === 'shift_start') setShiftPhase('active');
@@ -327,6 +334,7 @@ export function useShiftSimulator() {
             added_order_ids: added,
             removed_order_ids: removed,
           });
+          if (assistantModeRef.current === 'ws' && !wsBridgeRef.current?.isConnected()) return orders;
           for (const addedId of added) {
             const ord = orders.find((o) => o.order_id === addedId);
             if (ord) {
@@ -422,7 +430,7 @@ export function useShiftSimulator() {
     setRecommendations({});
     setDecisions({});
     setLoadError(null);
-  }, [nextEventId, setActiveNotification, setDecisions]);
+  }, [nextEventId, setActiveNotification, setDecisions, setIsPlaying]);
 
   const loadFiles = useCallback(
     async (files: FileList | File[], shiftId?: number) => {
@@ -462,7 +470,7 @@ export function useShiftSimulator() {
 
     let lastRealMs = performance.now();
     const timerId = window.setInterval(() => {
-      if (datasetRef.current !== dataset) return;
+      if (!playingRef.current || datasetRef.current !== dataset) return;
       if (assistantModeRef.current === 'ws' && !wsBridgeRef.current?.isConnected()) return;
 
       const nowReal = performance.now();
@@ -489,10 +497,20 @@ export function useShiftSimulator() {
             ts: formatVirtualTs(curNotif.expiresAtMs),
             order_id: curNotif.order_id,
           });
+          if (!playingRef.current) {
+            currentMsRef.current = curNotif.expiresAtMs;
+            setCurrentMs(curNotif.expiresAtMs);
+            return;
+          }
         }
 
         nextEventIdxRef.current += 1;
         applyTimelineEvent(ev, dataset, true);
+        if (!playingRef.current) {
+          currentMsRef.current = ev.tsMs;
+          setCurrentMs(ev.tsMs);
+          return;
+        }
       }
 
       // Check expiration at targetMs
@@ -505,6 +523,11 @@ export function useShiftSimulator() {
           ts: formatVirtualTs(curNotif.expiresAtMs),
           order_id: curNotif.order_id,
         });
+        if (!playingRef.current) {
+          currentMsRef.current = curNotif.expiresAtMs;
+          setCurrentMs(curNotif.expiresAtMs);
+          return;
+        }
       }
 
       currentMsRef.current = targetMs;
@@ -517,7 +540,7 @@ export function useShiftSimulator() {
     }, 80);
 
     return () => window.clearInterval(timerId);
-  }, [isPlaying, timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification]);
+  }, [isPlaying, timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification, setIsPlaying]);
 
   const play = useCallback(() => {
     if (!timeline || !dataset) return;
@@ -542,20 +565,20 @@ export function useShiftSimulator() {
       currentMsRef.current = timeline.startMs;
     }
 
+    setIsPlaying(true);
     // Flush any events at exact current timestamp immediately on Play
-    while (nextEventIdxRef.current < timeline.events.length) {
+    while (playingRef.current && nextEventIdxRef.current < timeline.events.length) {
       const ev = timeline.events[nextEventIdxRef.current];
       if (ev.tsMs > currentMsRef.current) break;
       nextEventIdxRef.current += 1;
       applyTimelineEvent(ev, dataset, true);
     }
 
-    setIsPlaying(true);
-  }, [timeline, dataset, applyTimelineEvent, setActiveNotification, setDecisions]);
+  }, [timeline, dataset, applyTimelineEvent, setActiveNotification, setDecisions, setIsPlaying]);
 
   const pause = useCallback(() => {
     setIsPlaying(false);
-  }, []);
+  }, [setIsPlaying]);
 
   const seekTo = useCallback(
     (targetMs: number) => {
@@ -654,7 +677,7 @@ export function useShiftSimulator() {
         mockAssistantRef.current.restoreOrders(latestFeed?.orders ?? [], notificationOrder);
       }
     },
-    [timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification, setDecisions]
+    [timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification, setDecisions, setIsPlaying]
   );
 
   const sendDriverText = useCallback(
@@ -744,6 +767,7 @@ export function useShiftSimulator() {
   }, [isListening, processLocally, sendDriverText]);
 
   const connectWs = useCallback(() => {
+    if (assistantModeRef.current !== 'ws') return;
     setWsError(null);
     wsBridgeRef.current?.connect(wsUrl, () => formatVirtualTs(currentMsRef.current), () => driverStateRef.current);
   }, [wsUrl]);
@@ -760,7 +784,7 @@ export function useShiftSimulator() {
     assistantModeRef.current = mode;
     setAssistantMode(mode);
     if (nextEventIdxRef.current > 0) seekTo(currentMsRef.current);
-  }, [seekTo]);
+  }, [seekTo, setIsPlaying]);
 
   const exportLogCsv = useCallback(() => {
     downloadLogCsv(transcript, dataset?.selectedShift.shift_id);

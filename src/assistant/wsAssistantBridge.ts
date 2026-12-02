@@ -1,16 +1,18 @@
 import type { DriverState } from '../core/driverState';
+import { parseCsvTimestampMs } from '../core/time';
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
 import type { ClientWsMessage, DriverEconomics } from '../types/ws';
 import { encodeShiftMessage, makeShiftMessage, shiftEconomics, shiftFilters } from './shiftProtocol';
 import { parseShiftReply } from './shiftReplies';
+import { ShiftSocket, type WsConnectionStatus } from './shiftSocket';
 
-export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
+export type { WsConnectionStatus } from './shiftSocket';
 
 type Snapshot<T extends ClientWsMessage['type']> = Extract<ClientWsMessage, { type: T }>;
 
 export class WsAssistantBridge implements AssistantPlugin {
   readonly name = 'Buddee Backend';
-  private ws: WebSocket | null = null;
+  private readonly transport: ShiftSocket;
   private api: AssistantApi | null = null;
   private shift: Snapshot<'shift_start'> | null = null;
   private feed: Snapshot<'feed_update'> | null = null;
@@ -20,63 +22,47 @@ export class WsAssistantBridge implements AssistantPlugin {
   private readonly recentAssistantMessages = new Set<string>();
 
   constructor(
-    private readonly onStatus: (status: WsConnectionStatus, detail?: string) => void,
+    onStatus: (status: WsConnectionStatus, detail?: string) => void,
     private readonly onError: (detail: string) => void,
     private readonly economics?: unknown,
-  ) {}
+  ) {
+    this.transport = new ShiftSocket(onStatus, raw => this.receive(raw));
+  }
 
   connect(url: string, currentTs: () => string, currentDriverState: () => DriverState): void {
-    this.disconnect();
-    this.onStatus('connecting');
-    try {
-      const ws = new WebSocket(url);
-      this.ws = ws;
-      ws.onopen = () => {
-        if (this.ws !== ws) return;
-        this.onStatus('connected');
-        if (!this.shift) return;
-        const ts = currentTs();
-        try {
-          const { filters, passenger_in_car } = currentDriverState();
-          const shift = { ...this.shift, ts, payload: {
-            ...this.shift.payload, filters: shiftFilters(filters), passenger_in_car,
-          } };
-          this.send(encodeShiftMessage(shift, this.shiftGeneration));
-          if (this.feed) this.send(encodeShiftMessage({ ...this.feed, ts }, this.shiftGeneration));
-          // Keep the original notification timestamp so reconnect cannot extend its TTL.
-          if (this.notification) this.send(encodeShiftMessage(this.notification, this.shiftGeneration));
-        } catch (error) {
-          this.onError(`Не удалось восстановить смену: ${(error as Error).message}`);
-        }
-      };
-      ws.onclose = () => {
-        if (this.ws !== ws) return;
-        this.ws = null;
-        this.onStatus('disconnected', 'Связь потеряна. Подключитесь снова и продолжите смену.');
-      };
-      ws.onerror = () => {
-        if (this.ws !== ws) return;
-        this.ws = null;
-        ws.close();
-        this.onStatus('error', 'Ошибка соединения с Buddee. Подключитесь снова.');
-      };
-      ws.onmessage = ({ data }) => {
-        if (this.ws === ws && typeof data === 'string') this.receive(data);
-      };
-    } catch {
-      this.onStatus('error', 'Некорректный адрес WebSocket');
-    }
+    this.transport.connect(url, () => this.prepareRestore(currentTs, currentDriverState));
   }
 
   disconnect(): void {
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close();
-    this.onStatus('disconnected');
+    this.transport.disconnect();
   }
 
   isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
+    return this.transport.isReady();
+  }
+
+  private prepareRestore(currentTs: () => string, currentDriverState: () => DriverState): string[] {
+    if (!this.shift) return [];
+
+    const ts = currentTs();
+    const { filters, passenger_in_car } = currentDriverState();
+    const shift = { ...this.shift, ts, payload: {
+      ...this.shift.payload, filters: shiftFilters(filters), passenger_in_car,
+    } };
+    const generation = this.shiftGeneration;
+    const frames = [encodeShiftMessage(shift, generation)];
+    if (this.feed) frames.push(encodeShiftMessage({ ...this.feed, ts }, generation));
+
+    const notification = this.notification;
+    if (notification) {
+      const sentMs = parseCsvTimestampMs(notification.ts);
+      const currentMs = parseCsvTimestampMs(ts);
+      if (currentMs >= sentMs && currentMs < sentMs + notification.payload.ttl_s * 1_000) {
+        // Preserve the original timestamp so recovery cannot extend the virtual TTL.
+        frames.push(encodeShiftMessage(notification, generation));
+      }
+    }
+    return frames;
   }
 
   reset(): void {
@@ -111,13 +97,14 @@ export class WsAssistantBridge implements AssistantPlugin {
       }
     }
 
+    let serialized: string;
     try {
       const message = makeShiftMessage(event, economics);
       if (message.type === 'feed_update') {
         message.payload.orders = message.payload.orders.filter(order => !this.skippedOrderIds.has(order.order_id));
       }
       const generation = this.shiftGeneration + (message.type === 'shift_start' ? 1 : 0);
-      const serialized = encodeShiftMessage(message, generation);
+      serialized = encodeShiftMessage(message, generation);
 
       switch (message.type) {
         case 'shift_start':
@@ -137,14 +124,20 @@ export class WsAssistantBridge implements AssistantPlugin {
           if (this.notification?.payload.order_id === message.payload.order_id) this.notification = null;
           break;
       }
-      this.send(serialized);
     } catch (error) {
       this.onError(`Сообщение ${event.type} не отправлено: ${(error as Error).message}`);
+      return;
     }
-  }
 
-  private send(serialized: string): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(serialized);
+    if (this.isConnected()) {
+      try {
+        this.transport.send(serialized);
+      } catch {
+        if (event.type === 'driver_utterance') {
+          this.onError('Результат команды неизвестен. Команда не будет повторена автоматически.');
+        }
+      }
+    }
   }
 
   private receive(raw: string): void {

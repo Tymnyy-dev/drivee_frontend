@@ -2,12 +2,22 @@ import { formatVirtualTs } from '../core/time';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import type { AssistantMode } from '../hooks/useShiftSimulator';
 import type { PlaybackSpeed } from '../types/simulator';
+import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
 
 const speeds: PlaybackSpeed[] = [1, 2, 5, 10];
+const socketLabels: Record<WsConnectionStatus, string> = {
+  disconnected: 'Отключено',
+  connecting: 'Подключение',
+  restoring: 'Отправка снимков смены',
+  connected: 'Подключено',
+  reconnecting: 'Переподключение',
+  error: 'Ошибка',
+};
 
 export function SimulationControls() {
   const sim = useSimulator();
   const { dataset, timeline } = sim;
+  const socketRequested = sim.wsStatus !== 'disconnected' && sim.wsStatus !== 'error';
 
   return (
     <div className="demo-control-stack">
@@ -72,9 +82,9 @@ export function SimulationControls() {
           <label className="demo-field">Адрес WebSocket
             <input value={sim.wsUrl} onChange={(event) => sim.setWsUrl(event.target.value)} />
           </label>
-          <p role="status">WebSocket · {sim.wsStatus}</p>
-          <button className="btn" onClick={sim.wsStatus === 'connected' || sim.wsStatus === 'connecting' ? sim.disconnectWs : sim.connectWs}>
-            {sim.wsStatus === 'connected' || sim.wsStatus === 'connecting' ? 'Отключить' : 'Подключить'}
+          <p role="status">WebSocket · {socketLabels[sim.wsStatus]}</p>
+          <button className="btn" onClick={socketRequested ? sim.disconnectWs : sim.connectWs}>
+            {socketRequested ? 'Отключить' : 'Подключить'}
           </button>
           {sim.wsError && <p role="alert">{sim.wsError}</p>}
         </>}

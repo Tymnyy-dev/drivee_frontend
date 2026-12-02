@@ -1,22 +1,25 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mergeDriverState, type DriverState } from '../core/driverState';
 import type { AssistantApi } from '../types/simulator';
 import { MockAssistant } from './mockAssistant';
+import { reconnectDelayMs, ShiftSocket } from './shiftSocket';
 import { WsAssistantBridge } from './wsAssistantBridge';
 
 class TestSocket {
   static readonly OPEN = 1;
   static latest: TestSocket;
+  static instances: TestSocket[] = [];
   readyState = 0;
   onopen?: () => void;
   onclose?: () => void;
   onerror?: () => void;
   onmessage?: (event: { data: string }) => void;
   send = vi.fn<(message: string) => void>();
-  close = vi.fn();
+  close = vi.fn(() => { this.readyState = 3; });
 
   constructor() {
     TestSocket.latest = this;
+    TestSocket.instances.push(this);
   }
 
   open() {
@@ -24,12 +27,28 @@ class TestSocket {
     this.onopen?.();
   }
 
+  drop() {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+
   reply(message: object) {
     this.onmessage?.({ data: JSON.stringify(message) });
   }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  TestSocket.instances = [];
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const initialDriverState: DriverState = {
   filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
@@ -73,7 +92,7 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
   first.reply(recommendation);
   first.onerror?.();
   first.onclose?.();
-  expect(status.mock.lastCall?.[0]).toBe('error');
+  expect(status.mock.lastCall?.[0]).toBe('reconnecting');
   expect(bridge.isConnected()).toBe(false);
 
   const second = connect(resumedTs);
@@ -102,7 +121,7 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
   expect(api.say.mock.lastCall?.[0].text).toBe('Беру заказ');
 
   second.onclose?.();
-  expect(status.mock.lastCall?.[0]).toBe('disconnected');
+  expect(status.mock.lastCall?.[0]).toBe('reconnecting');
   expect(bridge.isConnected()).toBe(false);
 });
 
@@ -152,7 +171,7 @@ const assistantMessage = {
     speak: false, has_audio: false, audio_mime: null },
 };
 
-function connectedBridge() {
+function connectedBridge(options: { currentTs?: () => string; economics?: unknown } = {}) {
   vi.stubGlobal('WebSocket', TestSocket);
   let driverState = initialDriverState;
   const api = {
@@ -164,9 +183,10 @@ function connectedBridge() {
     log: vi.fn(),
   };
   const error = vi.fn();
-  const bridge = new WsAssistantBridge(vi.fn(), error);
+  const status = vi.fn();
+  const bridge = new WsAssistantBridge(status, error, options.economics);
   const connect = () => {
-    bridge.connect('wss://test.invalid/ws/shift', () => ts, () => driverState);
+    bridge.connect('wss://test.invalid/ws/shift', options.currentTs ?? (() => ts), () => driverState);
     const socket = TestSocket.latest;
     socket.open();
     return socket;
@@ -177,7 +197,7 @@ function connectedBridge() {
     driver_zone: null, passenger_in_car: false,
     filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
   }, api);
-  return { api, error, socket, bridge, connect, getDriverState: () => driverState };
+  return { api, error, status, socket, bridge, connect, getDriverState: () => driverState };
 }
 
 it('deduplicates identical normalized replies and accepts changed bids and distinct replies to one event', () => {
@@ -387,4 +407,235 @@ it('restores mock orders silently and keeps local mock decision behavior', () =>
   mock.onEvent({ type: 'driver_utterance', ts, event_id: 'mock', text: 'бери', real_ts: ts,
     order_id: 7, active_notification_order_id: null, last_announced_order_id: null }, api);
   expect(api.syncState).toHaveBeenCalledWith({ driver_decision: { order_id: 7, decision: 'accept', bid: 350 } });
+});
+
+it('doubles retry delays and caps the jittered delay at thirty seconds', () => {
+  expect([0, 1, 2, 3, 4, 5, 200].map(step => reconnectDelayMs(step, 0)))
+    .toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+  expect(reconnectDelayMs(2, 0.5)).toBe(4_200);
+  expect(reconnectDelayMs(5, 1)).toBe(30_000);
+});
+
+it('connects initially, coalesces error and close, and resets backoff only after a stable connection', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const transport = new ShiftSocket(status, vi.fn());
+  transport.connect('wss://test.invalid/ws/shift', () => []);
+  const first = TestSocket.latest;
+  expect(status.mock.lastCall?.[0]).toBe('connecting');
+  expect(transport.isReady()).toBe(false);
+  first.open();
+  expect(status.mock.lastCall?.[0]).toBe('connected');
+  expect(transport.isReady()).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+
+  first.onerror?.();
+  first.onclose?.();
+  expect(vi.getTimerCount()).toBe(1);
+  expect(status.mock.lastCall?.[0]).toBe('reconnecting');
+  vi.advanceTimersByTime(999);
+  expect(TestSocket.instances).toHaveLength(1);
+  vi.advanceTimersByTime(1);
+  const second = TestSocket.latest;
+  second.open();
+  second.drop();
+  vi.advanceTimersByTime(1_999);
+  expect(TestSocket.instances).toHaveLength(2);
+  vi.advanceTimersByTime(1);
+  const third = TestSocket.latest;
+  third.open();
+  vi.advanceTimersByTime(30_000);
+  third.drop();
+  vi.advanceTimersByTime(1_000);
+  expect(TestSocket.instances).toHaveLength(4);
+});
+
+it('times out the handshake and does not keep its socket active while waiting for retry', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const transport = new ShiftSocket(status, vi.fn());
+  transport.connect('wss://test.invalid/ws/shift', () => []);
+  const first = TestSocket.latest;
+  vi.advanceTimersByTime(9_999);
+  expect(first.close).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(status.mock.lastCall).toEqual(['reconnecting', expect.stringContaining('время подключения')]);
+  vi.advanceTimersByTime(1_000);
+  expect(TestSocket.instances).toHaveLength(2);
+  expect(TestSocket.instances.filter(socket => socket.readyState <= TestSocket.OPEN)).toEqual([TestSocket.latest]);
+  transport.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('manual connect replaces the pending retry and connecting socket and ignores retired callbacks', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const message = vi.fn();
+  const transport = new ShiftSocket(status, message);
+  const connect = () => transport.connect('wss://test.invalid/ws/shift', () => []);
+  connect();
+  const first = TestSocket.latest;
+  first.open();
+  first.drop();
+  connect();
+  const second = TestSocket.latest;
+  connect();
+  const third = TestSocket.latest;
+  expect(second.close).toHaveBeenCalledOnce();
+  third.open();
+
+  first.onopen?.();
+  first.onerror?.();
+  second.onclose?.();
+  first.reply(assistantMessage);
+  expect(message).not.toHaveBeenCalled();
+  expect(status.mock.lastCall?.[0]).toBe('connected');
+  vi.advanceTimersByTime(31_000);
+  expect(TestSocket.instances).toHaveLength(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['waiting for retry', 'connecting', 'connected'])('cleans up on intentional disconnect while %s', (phase) => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const transport = new ShiftSocket(status, vi.fn());
+  transport.connect('wss://test.invalid/ws/shift', () => []);
+  const socket = TestSocket.latest;
+  if (phase !== 'connecting') socket.open();
+  if (phase === 'waiting for retry') socket.drop();
+
+  transport.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+  socket.onopen?.();
+  socket.onerror?.();
+  socket.onclose?.();
+  vi.advanceTimersByTime(30_000);
+  expect(TestSocket.instances).toHaveLength(1);
+  expect(status.mock.lastCall?.[0]).toBe('disconnected');
+  expect(transport.isReady()).toBe(false);
+});
+
+it('does not retry a local WebSocket constructor or snapshot preparation failure', () => {
+  vi.stubGlobal('WebSocket', class {
+    constructor() { throw new Error('invalid URL'); }
+  });
+  const status = vi.fn();
+  const transport = new ShiftSocket(status, vi.fn());
+  transport.connect('invalid', () => []);
+  expect(status.mock.lastCall?.[0]).toBe('error');
+  expect(vi.getTimerCount()).toBe(0);
+
+  vi.stubGlobal('WebSocket', TestSocket);
+  transport.connect('wss://test.invalid/ws/shift', () => { throw new Error('invalid snapshot'); });
+  const socket = TestSocket.latest;
+  socket.open();
+  expect(status.mock.lastCall?.[0]).toBe('error');
+  expect(socket.send).not.toHaveBeenCalled();
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+function recordRecoverySnapshots({ api, bridge }: ReturnType<typeof connectedBridge>) {
+  bridge.onEvent({
+    type: 'feed_update', ts, event_id: 'feed', driver_zone: null, radius_m: 0,
+    added_order_ids: [7], removed_order_ids: [],
+    orders: [{ order_id: 7, pickup_m: 0, from_zone: null, to_zone: null,
+      trip_distance_m: null, trip_duration_s: null, passenger_price: 350, recommended_price: null, created_ts: null }],
+  }, api);
+  bridge.onEvent({
+    type: 'notification', ts, event_id: 'notification', order_id: 7, driver_zone: null,
+    price: 350, pickup_m: 0, wave: 1, ttl_s: 5, order: null,
+  }, api);
+}
+
+function sentFrames(socket: TestSocket) {
+  return socket.send.mock.calls.map(([message]) => JSON.parse(message));
+}
+
+it('recovers shift, current settings, feed and active notification, without replaying commands', () => {
+  const economics = { commissionRate: 0, costPerKm: 0, targetHourlyIncome: 700, additionalCosts: 0 };
+  let current = ts;
+  const connection = connectedBridge({ currentTs: () => current, economics });
+  const { socket, bridge, api, status } = connection;
+  recordRecoverySnapshots(connection);
+  const settings = { filters: { min_price: 0, max_pickup_m: 1000, excluded_zones: [4] }, passenger_in_car: true };
+  socket.reply({ type: 'state_sync', ts, payload: settings });
+  const command = { type: 'driver_utterance', ts, event_id: 'voice', text: 'бери', real_ts: ts,
+    active_notification_order_id: 7, last_announced_order_id: null } as const;
+  bridge.onEvent(command, api);
+  expect(sentFrames(socket).at(-1).type).toBe('driver_utterance');
+  socket.reply(assistantMessage);
+  socket.drop();
+  bridge.onEvent({ ...command, event_id: 'offline' }, api);
+  expect(connection.error).toHaveBeenCalledWith(expect.stringContaining('Команда не отправлена'));
+
+  current = '2026-03-14 18:00:04';
+  vi.advanceTimersByTime(1_000);
+  const resumed = TestSocket.latest;
+  resumed.send.mockImplementation(() => expect(bridge.isConnected()).toBe(false));
+  resumed.open();
+  expect(status.mock.calls.slice(-2).map(([value]) => value)).toEqual(['restoring', 'connected']);
+  expect(sentFrames(resumed)).toMatchObject([
+    { type: 'shift_start', ts: current, payload: { ...settings, shift_id: 1, driver_id: 1, economics } },
+    { type: 'feed_update', ts: current, payload: { orders: [{ order_id: 7 }] } },
+    { type: 'notification', ts, payload: { order_id: 7, ttl_s: 5 } },
+  ]);
+  resumed.reply(assistantMessage);
+  expect(api.say).toHaveBeenCalledOnce();
+  expect(bridge.isConnected()).toBe(true);
+});
+
+it('does not restore a notification at its virtual expiry boundary', () => {
+  let current = ts;
+  const connection = connectedBridge({ currentTs: () => current });
+  recordRecoverySnapshots(connection);
+  connection.socket.drop();
+  current = '2026-03-14 18:00:05';
+  vi.advanceTimersByTime(1_000);
+  TestSocket.latest.open();
+  expect(sentFrames(TestSocket.latest).map(frame => frame.type)).toEqual(['shift_start', 'feed_update']);
+});
+
+it('aborts the current restore at the failed frame and retries from shift_start', () => {
+  const connection = connectedBridge();
+  recordRecoverySnapshots(connection);
+  connection.socket.drop();
+  vi.advanceTimersByTime(1_000);
+  const failed = TestSocket.latest;
+  failed.send.mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw new Error('write failed'); });
+  failed.open();
+  expect(sentFrames(failed).map(frame => frame.type)).toEqual(['shift_start', 'feed_update']);
+  expect(connection.bridge.isConnected()).toBe(false);
+  expect(connection.status.mock.lastCall?.[0]).toBe('reconnecting');
+  expect(failed.close).toHaveBeenCalledOnce();
+
+  vi.advanceTimersByTime(2_000);
+  const resumed = TestSocket.latest;
+  resumed.open();
+  expect(sentFrames(resumed).map(frame => frame.type)).toEqual(['shift_start', 'feed_update', 'notification']);
+  expect(connection.bridge.isConnected()).toBe(true);
+});
+
+it.each(['end', 'reset', 'replace'] as const)('uses only the current generation if the shift changes during retry (%s)', (action) => {
+  const connection = connectedBridge();
+  const { api, bridge, socket } = connection;
+  recordRecoverySnapshots(connection);
+  socket.drop();
+  if (action === 'end') bridge.onEvent({ type: 'shift_end', event_id: 'end', ts }, api);
+  if (action === 'reset') bridge.reset();
+  if (action === 'replace') {
+    bridge.reset();
+    bridge.onEvent({ ...initialDriverState, type: 'shift_start', ts, event_id: 'local',
+      shift_id: 2, driver_id: 3, driver_zone: null }, api);
+  }
+  vi.advanceTimersByTime(1_000);
+  const resumed = TestSocket.latest;
+  resumed.open();
+  if (action === 'replace') {
+    expect(sentFrames(resumed)).toMatchObject([{ type: 'shift_start', payload: { shift_id: 2, driver_id: 3 } }]);
+  } else {
+    expect(resumed.send).not.toHaveBeenCalled();
+  }
+  expect(bridge.isConnected()).toBe(true);
 });
