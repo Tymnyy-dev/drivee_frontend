@@ -25,7 +25,7 @@ export function OrdersScreen({ panelOpen, onTogglePanel, onSelectOrder, recommen
             <img src="/drivee/menu.svg" alt="" />
           </button>
           <button className="drivee-status" aria-pressed={sim.passengerInCar}
-            onClick={() => sim.updateDriverState(sim.filters, !sim.passengerInCar)}>
+            onClick={sim.togglePassenger}>
             <span>{sim.passengerInCar ? 'Занят' : 'Свободен'}</span>
           </button>
           <button className="drivee-settings" aria-label="Настройки симуляции" aria-expanded={panelOpen}

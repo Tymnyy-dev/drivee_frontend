@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { mergeDriverState, type DriverState } from '../core/driverState';
 import type { AssistantApi } from '../types/simulator';
+import { MockAssistant } from './mockAssistant';
 import { WsAssistantBridge } from './wsAssistantBridge';
 
 class TestSocket {
@@ -29,6 +31,11 @@ class TestSocket {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const initialDriverState: DriverState = {
+  filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
+  passenger_in_car: false,
+};
+
 it('resumes snapshots without duplicate recommendations or order confirmations', () => {
   vi.stubGlobal('WebSocket', TestSocket);
   const status = vi.fn();
@@ -42,7 +49,7 @@ it('resumes snapshots without duplicate recommendations or order confirmations',
   const ts = '2026-03-14 18:00:00';
   const resumedTs = '2026-03-14 18:00:05';
   const connect = (time: string) => {
-    bridge.connect('wss://test.invalid/ws/shift', () => time);
+    bridge.connect('wss://test.invalid/ws/shift', () => time, () => initialDriverState);
     const socket = TestSocket.latest;
     socket.open();
     return socket;
@@ -106,7 +113,7 @@ it('omits incomplete economics and keeps a rejected feed out of reconnect snapsh
   const bridge = new WsAssistantBridge(vi.fn(), error, { commissionRate: 0 });
   const ts = '2026-03-14 18:00:00';
   const start = () => {
-    bridge.connect('wss://test.invalid/ws/shift', () => ts);
+    bridge.connect('wss://test.invalid/ws/shift', () => ts, () => initialDriverState);
     TestSocket.latest.open();
     return TestSocket.latest;
   };
@@ -147,23 +154,30 @@ const assistantMessage = {
 
 function connectedBridge() {
   vi.stubGlobal('WebSocket', TestSocket);
+  let driverState = initialDriverState;
   const api = {
     say: vi.fn<AssistantApi['say']>(),
     markSkipped: vi.fn<AssistantApi['markSkipped']>(),
-    syncState: vi.fn<AssistantApi['syncState']>(),
+    syncState: vi.fn<AssistantApi['syncState']>(patch => {
+      driverState = mergeDriverState(driverState, patch);
+    }),
     log: vi.fn(),
   };
   const error = vi.fn();
   const bridge = new WsAssistantBridge(vi.fn(), error);
-  bridge.connect('wss://test.invalid/ws/shift', () => ts);
-  const socket = TestSocket.latest;
-  socket.open();
+  const connect = () => {
+    bridge.connect('wss://test.invalid/ws/shift', () => ts, () => driverState);
+    const socket = TestSocket.latest;
+    socket.open();
+    return socket;
+  };
+  const socket = connect();
   bridge.onEvent({
     type: 'shift_start', ts, event_id: 'start', shift_id: 1, driver_id: 1,
     driver_zone: null, passenger_in_car: false,
     filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
   }, api);
-  return { api, error, socket, bridge };
+  return { api, error, socket, bridge, connect, getDriverState: () => driverState };
 }
 
 it('deduplicates identical normalized replies and accepts changed bids and distinct replies to one event', () => {
@@ -286,4 +300,91 @@ it('recovers after malformed JSON without exposing the raw frame', () => {
   expect(error.mock.calls).toEqual([['Некорректное сообщение от Buddee: Некорректный JSON']]);
   socket.reply(assistantMessage);
   expect(api.say).toHaveBeenCalledOnce();
+});
+
+it('applies repeatable state patches without echo and replays current settings rather than the original shift snapshot', () => {
+  const { api, socket, bridge, connect, getDriverState } = connectedBridge();
+  bridge.onEvent({
+    type: 'driver_utterance', ts, event_id: 'filter', text: 'до 2 км', real_ts: ts,
+    active_notification_order_id: null, last_announced_order_id: null,
+  }, api);
+  const commandId = JSON.parse(socket.send.mock.lastCall![0]).event_id;
+  const settings = { filters: { min_price: 0, max_pickup_m: 2000, excluded_zones: [4] }, passenger_in_car: true };
+  const message = { type: 'state_sync', ts, reply_to_event_id: commandId, payload: settings };
+  socket.reply(message);
+  const current = getDriverState();
+  socket.reply(message);
+  expect(getDriverState()).toEqual(settings);
+  expect(getDriverState()).toBe(current);
+  expect(socket.send).toHaveBeenCalledTimes(2);
+
+  socket.reply({
+    ...message, payload: { filters: { min_price: null, max_pickup_m: null, excluded_zones: [] } },
+  });
+  expect(getDriverState().passenger_in_car).toBe(true);
+  socket.reply({ ...message, payload: { passenger_in_car: false } });
+  expect(getDriverState()).toEqual(initialDriverState);
+  socket.reply(message);
+
+  const resumed = connect();
+  expect(resumed.send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(resumed.send.mock.lastCall![0]).payload).toMatchObject(settings);
+});
+
+it.each(['accept', 'bid'] as const)('treats %s as intent in either message order', (decision) => {
+  for (const order of ['message-first', 'sync-first']) {
+    const { api, socket } = connectedBridge();
+    const message = { ...assistantMessage, payload: { ...assistantMessage.payload, action: 'info', text: 'Ответ сервера' } };
+    const state = { type: 'state_sync', ts, reply_to_event_id: message.reply_to_event_id,
+      payload: { driver_decision: { order_id: 1, decision, bid: 250 } } };
+    for (const reply of order === 'message-first' ? [message, state] : [state, message]) socket.reply(reply);
+    expect(api.say).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Ответ сервера' }));
+    expect(api.syncState).not.toHaveBeenCalled();
+    expect(socket.send).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('closes the old projection and rejects its late correlated replies after a new shift', () => {
+  const { api, socket, bridge, connect } = connectedBridge();
+  socket.reply(assistantMessage);
+  const uncorrelated = { ...assistantMessage, reply_to_event_id: undefined };
+  socket.reply(uncorrelated);
+  const skipped = { type: 'state_sync', ts, reply_to_event_id: '1:event',
+    payload: { driver_decision: { order_id: 1, decision: 'skip', bid: null } } };
+  socket.reply(skipped);
+  socket.reply(skipped);
+  expect(api.syncState).toHaveBeenCalledTimes(1);
+  bridge.onEvent({ type: 'shift_end', ts, event_id: 'end' }, api);
+  socket.reply(uncorrelated);
+  expect(api.say).toHaveBeenCalledTimes(2);
+
+  const resumed = connect();
+  expect(resumed.send).not.toHaveBeenCalled();
+  bridge.onEvent({ ...initialDriverState, type: 'shift_start', ts, event_id: 'new',
+    shift_id: 2, driver_id: 1, driver_zone: null }, api);
+  resumed.reply(skipped);
+  resumed.reply(assistantMessage);
+  expect(api.syncState).toHaveBeenCalledTimes(1);
+  expect(api.say).toHaveBeenCalledTimes(2);
+  resumed.reply({ ...assistantMessage, reply_to_event_id: '2:event' });
+  resumed.reply(uncorrelated);
+  resumed.reply(uncorrelated);
+  expect(api.say).toHaveBeenCalledTimes(4);
+  resumed.reply({ ...skipped, reply_to_event_id: '2:event' });
+  expect(api.syncState).toHaveBeenCalledTimes(2);
+});
+
+it('restores mock orders silently and keeps local mock decision behavior', () => {
+  const mock = new MockAssistant();
+  const api = { say: vi.fn(), syncState: vi.fn(), markSkipped: vi.fn(), log: vi.fn() };
+  mock.onEvent({ ...initialDriverState, type: 'shift_start', ts, event_id: 'start',
+    shift_id: 1, driver_id: 1, driver_zone: null }, api);
+  mock.restoreOrders([{
+    order_id: 7, pickup_m: 0, from_zone: null, to_zone: null, trip_distance_m: null,
+    trip_duration_s: null, passenger_price: 350, recommended_price: null, created_ts: null,
+  }], null);
+  expect(api.say).toHaveBeenCalledTimes(1);
+  mock.onEvent({ type: 'driver_utterance', ts, event_id: 'mock', text: 'бери', real_ts: ts,
+    order_id: 7, active_notification_order_id: null, last_announced_order_id: null }, api);
+  expect(api.syncState).toHaveBeenCalledWith({ driver_decision: { order_id: 7, decision: 'accept', bid: 350 } });
 });

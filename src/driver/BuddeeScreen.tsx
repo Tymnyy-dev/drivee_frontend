@@ -14,9 +14,7 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
   if (sim.assistantMode === 'ws') {
     return new Set(sim.feedOrders.filter((order) => order.recommended_price != null).map((order) => order.order_id));
   }
-  return new Set(sim.transcript
-    .filter((item) => item.speaker === 'assistant' && item.action === 'recommend' && item.order_id != null)
-    .map((item) => item.order_id!));
+  return new Set(Object.keys(sim.recommendations).map(Number));
 }
 
 export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
@@ -27,8 +25,8 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
 }) {
   const sim = useSimulator();
   const [showHistory, setShowHistory] = useState(false);
-  const started = sim.simulationEvents.some((event) => event.type === 'shift_start');
-  const ended = Boolean(sim.timeline && sim.currentMs >= sim.timeline.endMs);
+  const started = sim.shiftPhase === 'active';
+  const ended = sim.shiftPhase === 'ended';
   const listening = sim.isListening;
   const recommendedIds = getRecommendedIds(sim);
   const orders = sim.feedOrders.filter((order) => !sim.decisionsByOrder[order.order_id]);

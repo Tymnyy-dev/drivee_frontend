@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MockAssistant } from '../assistant/mockAssistant';
 import { WsAssistantBridge, type WsConnectionStatus } from '../assistant/wsAssistantBridge';
 import { loadCsvFilesFromFileList, loadSampleShiftDataset } from '../core/csvLoader';
+import { mergeDriverState, type DriverState } from '../core/driverState';
 import { downloadLogCsv } from '../core/logger';
 import { formatRealTs, formatVirtualTs } from '../core/time';
 import { buildTimeline, diffOrderIds, enrichOrder } from '../core/timeline';
@@ -46,26 +47,28 @@ export function useShiftSimulator() {
   const [isLoading, setIsLoading] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [shiftPhase, setShiftPhase] = useState<'ready' | 'active' | 'ended'>('ready');
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [currentMs, setCurrentMs] = useState(0);
   const [ttlSeconds, setTtlSeconds] = useState(6);
 
   const [driverZone, setDriverZone] = useState<number | null>(null);
   const [radiusM, setRadiusM] = useState<number>(0);
-  const [serverBids, setServerBids] = useState<Record<number, number | null>>({});
+  const [recommendations, setRecommendations] = useState<Record<number, number | null>>({});
   const [feedOrders, setFeedOrders] = useState<OrderSnapshot[]>([]);
-  const [activeNotification, setActiveNotification] = useState<ActiveNotification | null>(null);
+  const [activeNotification, renderNotification] = useState<ActiveNotification | null>(null);
 
-  const [filters, setFilters] = useState<DriverFilters>(DEFAULT_FILTERS);
-  const [passengerInCar, setPassengerInCar] = useState(true);
+  const [driverState, setDriverState] = useState<DriverState>({
+    filters: DEFAULT_FILTERS, passenger_in_car: true,
+  });
+  const { filters, passenger_in_car: passengerInCar } = driverState;
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [processLocally, setProcessLocally] = useState(false);
 
   const [skippedOrders, setSkippedOrders] = useState<SkippedOrderItem[]>([]);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
-  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
   const [simulationEvents, setSimulationEvents] = useState<AssistantBusEvent[]>([]);
-  const [decisionsByOrder, setDecisionsByOrder] = useState<Record<number, DriverDecision>>({});
+  const [decisionsByOrder, renderDecisions] = useState<Record<number, DriverDecision>>({});
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('mock');
   const [wsUrl, setWsUrl] = useState(DEFAULT_WS_URL);
@@ -89,25 +92,17 @@ export function useShiftSimulator() {
   const eventSeqRef = useRef(1);
   const currentMsRef = useRef(0);
   const activeNotifRef = useRef<ActiveNotification | null>(null);
-  const filtersRef = useRef<DriverFilters>(DEFAULT_FILTERS);
-  const passengerInCarRef = useRef(true);
+  const driverStateRef = useRef(driverState);
+  const decisionsRef = useRef(decisionsByOrder);
   const soundEnabledRef = useRef(true);
   const ttlSecondsRef = useRef(6);
   const ordersByIdRef = useRef<Map<number, OrderSnapshot>>(new Map());
   const datasetRef = useRef<LoadedShiftDataset | null>(null);
   const assistantModeRef = useRef<AssistantMode>('mock');
-  const isPlayingRef = useRef(false);
   const speedRef = useRef<PlaybackSpeed>(1);
 
-  currentMsRef.current = currentMs;
-  activeNotifRef.current = activeNotification;
-  filtersRef.current = filters;
-  passengerInCarRef.current = passengerInCar;
   soundEnabledRef.current = soundEnabled;
   ttlSecondsRef.current = ttlSeconds;
-  datasetRef.current = dataset;
-  assistantModeRef.current = assistantMode;
-  isPlayingRef.current = isPlaying;
   speedRef.current = speed;
 
   const nextEventId = useCallback((prefix = 'evt') => {
@@ -116,8 +111,28 @@ export function useShiftSimulator() {
     return id;
   }, []);
 
+  const setActiveNotification = useCallback((notification: ActiveNotification | null) => {
+    activeNotifRef.current = notification;
+    renderNotification(notification);
+  }, []);
+
+  const setDecisions = useCallback((decisions: Record<number, DriverDecision>) => {
+    decisionsRef.current = decisions;
+    renderDecisions(decisions);
+  }, []);
+
+  const applyDriverState = useCallback((patch: Parameters<typeof mergeDriverState>[1]) => {
+    const previous = driverStateRef.current;
+    const next = mergeDriverState(previous, patch);
+    if (next !== previous) {
+      driverStateRef.current = next;
+      setDriverState(next);
+      if (!previous.passenger_in_car && next.passenger_in_car) speechOutRef.current.stopAll();
+    }
+    return next;
+  }, []);
+
   const appendTranscriptAndLog = useCallback((entry: LogEntry) => {
-    setLogEntries((prev) => [...prev, entry]);
     setTranscript((prev) => [
       ...prev,
       {
@@ -139,16 +154,18 @@ export function useShiftSimulator() {
         const ts = input.ts ?? formatVirtualTs(currentMsRef.current);
         const orderId = input.order_id ?? null;
         const bid = input.bid ?? null;
-        if (assistantModeRef.current === 'ws' && input.action === 'recommend' && orderId != null) {
-          setServerBids((previous) => ({ ...previous, [orderId]: bid }));
+        if (input.action === 'recommend' && orderId != null) {
+          setRecommendations((previous) => ({ ...previous, [orderId]: bid }));
         }
         if (orderId != null && (input.action === 'announce' || input.action === 'recommend')) {
           lastAnnouncedOrderIdRef.current = orderId;
         }
 
-        const shouldSpeak = (input.speak ?? true) && soundEnabledRef.current && !passengerInCarRef.current;
+        const shouldSpeak = (input.speak ?? true) && soundEnabledRef.current && !driverStateRef.current.passenger_in_car;
 
+        const sourceDataset = datasetRef.current;
         const recordReply = (realTs: string) => {
+          if (datasetRef.current !== sourceDataset) return;
           appendTranscriptAndLog({
             ts,
             speaker: 'assistant',
@@ -191,29 +208,18 @@ export function useShiftSimulator() {
         });
       },
       syncState: (patch) => {
-        if (patch.filters) {
-          setFilters(patch.filters);
+        applyDriverState(patch);
+        const decision = patch.driver_decision;
+        if (!decision || (assistantModeRef.current === 'ws' && decision.decision !== 'skip')) return;
+
+        const previous = decisionsRef.current[decision.order_id];
+        if (previous?.decision !== decision.decision || previous.bid !== decision.bid) {
+          setDecisions({
+            ...decisionsRef.current,
+            [decision.order_id]: { ...decision, ts: formatVirtualTs(currentMsRef.current) },
+          });
         }
-        if (typeof patch.passenger_in_car === 'boolean') {
-          setPassengerInCar(patch.passenger_in_car);
-        }
-        if (patch.driver_decision) {
-          const d = patch.driver_decision;
-          setDecisionsByOrder((prev) => ({
-            ...prev,
-            [d.order_id]: {
-              order_id: d.order_id,
-              decision: d.decision,
-              bid: d.bid,
-              ts: formatVirtualTs(currentMsRef.current),
-            },
-          }));
-          if (d.decision === 'accept' || d.decision === 'bid' || d.decision === 'skip') {
-            if (activeNotifRef.current?.order_id === d.order_id) {
-              setActiveNotification(null);
-            }
-          }
-        }
+        if (activeNotifRef.current?.order_id === decision.order_id) setActiveNotification(null);
       },
       recordDriverTranscript: (input) => {
         appendTranscriptAndLog({
@@ -227,7 +233,7 @@ export function useShiftSimulator() {
         });
       },
     };
-  }, [appendTranscriptAndLog]);
+  }, [appendTranscriptAndLog, applyDriverState, setActiveNotification, setDecisions]);
 
   const assistantApiRef = useRef<AssistantApi>(createAssistantApi());
   assistantApiRef.current = createAssistantApi();
@@ -256,6 +262,15 @@ export function useShiftSimulator() {
   }, []);
 
   const dispatchToAssistant = useCallback((event: AssistantBusEvent) => {
+    if (event.type === 'shift_start') setShiftPhase('active');
+    if (event.type === 'shift_end') {
+      setShiftPhase('ended');
+      setActiveNotification(null);
+      setRecommendations({});
+      lastAnnouncedOrderIdRef.current = null;
+      speechOutRef.current.stopAll();
+      voiceInputRef.current?.cancel();
+    }
     if (event.type !== 'driver_utterance') {
       setSimulationEvents((entries) => [...entries, event]);
     }
@@ -264,7 +279,7 @@ export function useShiftSimulator() {
     } else {
       mockAssistantRef.current.onEvent(event, assistantApiRef.current);
     }
-  }, []);
+  }, [setActiveNotification]);
 
   const applyTimelineEvent = useCallback(
     (event: TimelineEvent, currentDs: LoadedShiftDataset, notifyAssistant: boolean) => {
@@ -278,8 +293,8 @@ export function useShiftSimulator() {
             shift_id: currentDs.selectedShift.shift_id,
             driver_id: currentDs.selectedShift.driver_id,
             driver_zone: event.driverZone,
-            passenger_in_car: passengerInCarRef.current,
-            filters: filtersRef.current,
+            passenger_in_car: driverStateRef.current.passenger_in_car,
+            filters: driverStateRef.current.filters,
           });
         }
         return;
@@ -332,11 +347,12 @@ export function useShiftSimulator() {
             });
           }
         }
-        return;
+        return orders;
       }
 
       if (event.kind === 'notification') {
         const n = event.notification;
+        if (assistantModeRef.current === 'ws' && decisionsRef.current[n.order_id]?.decision === 'skip') return;
         const enriched = { ...enrichOrder(n.order_id, n.pickup_m, currentDs.ordersById), pickup_duration_s: n.pickup_duration_s };
         ordersByIdRef.current.set(n.order_id, enriched);
 
@@ -353,7 +369,6 @@ export function useShiftSimulator() {
           ttlSeconds: ttl,
           order: currentDs.ordersById.has(n.order_id) ? enriched : null,
         };
-        activeNotifRef.current = notifState;
         setActiveNotification(notifState);
 
         if (notifyAssistant) {
@@ -372,19 +387,22 @@ export function useShiftSimulator() {
         }
       }
     },
-    [dispatchToAssistant, nextEventId]
+    [dispatchToAssistant, nextEventId, setActiveNotification]
   );
 
   const initSimulatorFromDataset = useCallback((loaded: LoadedShiftDataset) => {
+    const tl = buildTimeline(loaded);
+    datasetRef.current = loaded;
     speechOutRef.current.stopAll();
+    voiceInputRef.current?.cancel();
     mockAssistantRef.current.reset();
     wsBridgeRef.current?.onEvent({
       type: 'shift_end', event_id: nextEventId('replace'), ts: formatVirtualTs(currentMsRef.current),
     }, assistantApiRef.current);
     wsBridgeRef.current?.reset();
 
-    const tl = buildTimeline(loaded);
     setDataset(loaded);
+    setShiftPhase('ready');
     setIsPlaying(false);
     setCurrentMs(tl.startMs);
     currentMsRef.current = tl.startMs;
@@ -400,12 +418,11 @@ export function useShiftSimulator() {
     setActiveNotification(null);
     setSkippedOrders([]);
     setTranscript([]);
-    setLogEntries([]);
     setSimulationEvents([]);
-    setServerBids({});
-    setDecisionsByOrder({});
+    setRecommendations({});
+    setDecisions({});
     setLoadError(null);
-  }, [nextEventId]);
+  }, [nextEventId, setActiveNotification, setDecisions]);
 
   const loadFiles = useCallback(
     async (files: FileList | File[], shiftId?: number) => {
@@ -445,6 +462,7 @@ export function useShiftSimulator() {
 
     let lastRealMs = performance.now();
     const timerId = window.setInterval(() => {
+      if (datasetRef.current !== dataset) return;
       if (assistantModeRef.current === 'ws' && !wsBridgeRef.current?.isConnected()) return;
 
       const nowReal = performance.now();
@@ -465,7 +483,6 @@ export function useShiftSimulator() {
         const curNotif = activeNotifRef.current;
         if (curNotif && ev.tsMs >= curNotif.expiresAtMs) {
           setActiveNotification(null);
-          activeNotifRef.current = null;
           dispatchToAssistant({
             type: 'notification_expired',
             event_id: nextEventId('exp'),
@@ -482,7 +499,6 @@ export function useShiftSimulator() {
       const curNotif = activeNotifRef.current;
       if (curNotif && targetMs >= curNotif.expiresAtMs) {
         setActiveNotification(null);
-        activeNotifRef.current = null;
         dispatchToAssistant({
           type: 'notification_expired',
           event_id: nextEventId('exp'),
@@ -501,7 +517,7 @@ export function useShiftSimulator() {
     }, 80);
 
     return () => window.clearInterval(timerId);
-  }, [isPlaying, timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId]);
+  }, [isPlaying, timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification]);
 
   const play = useCallback(() => {
     if (!timeline || !dataset) return;
@@ -515,11 +531,13 @@ export function useShiftSimulator() {
       // Restart from beginning if at the end
       nextEventIdxRef.current = 0;
       prevOrderIdsRef.current = [];
+      ordersByIdRef.current.clear();
       setFeedOrders([]);
       setActiveNotification(null);
-      activeNotifRef.current = null;
-      setServerBids({});
-      setDecisionsByOrder({});
+      setRecommendations({});
+      setDecisions({});
+      setSkippedOrders([]);
+      lastAnnouncedOrderIdRef.current = null;
       setCurrentMs(timeline.startMs);
       currentMsRef.current = timeline.startMs;
     }
@@ -533,7 +551,7 @@ export function useShiftSimulator() {
     }
 
     setIsPlaying(true);
-  }, [timeline, dataset, applyTimelineEvent]);
+  }, [timeline, dataset, applyTimelineEvent, setActiveNotification, setDecisions]);
 
   const pause = useCallback(() => {
     setIsPlaying(false);
@@ -543,18 +561,18 @@ export function useShiftSimulator() {
     (targetMs: number) => {
       if (!timeline || !dataset) return;
       speechOutRef.current.stopAll();
-      mockAssistantRef.current.reset();
-      wsBridgeRef.current?.reset();
+      voiceInputRef.current?.cancel();
 
       const clamped = Math.max(timeline.startMs, Math.min(timeline.endMs, targetMs));
       prevOrderIdsRef.current = [];
+      ordersByIdRef.current.clear();
       setFeedOrders([]);
       setActiveNotification(null);
       setSkippedOrders([]);
 
       let idx = 0;
       let latestNotif: ActiveNotification | null = null;
-      let latestFeed: Extract<TimelineEvent, { kind: 'feed_update' }> | undefined;
+      let latestFeed: { snapshot: Extract<TimelineEvent, { kind: 'feed_update' }>['snapshot']; orders: OrderSnapshot[] } | undefined;
       while (idx < timeline.events.length && timeline.events[idx].tsMs <= clamped) {
         const ev = timeline.events[idx];
         if (ev.kind === 'notification') {
@@ -563,6 +581,7 @@ export function useShiftSimulator() {
           if (clamped < expiresAtMs) {
             const n = ev.notification;
             const enriched = { ...enrichOrder(n.order_id, n.pickup_m, dataset.ordersById), pickup_duration_s: n.pickup_duration_s };
+            ordersByIdRef.current.set(n.order_id, enriched);
             latestNotif = {
               order_id: n.order_id,
               driver_zone: n.driver_zone,
@@ -579,20 +598,25 @@ export function useShiftSimulator() {
             latestNotif = null;
           }
         } else {
-          applyTimelineEvent(ev, dataset, false);
-          if (ev.kind === 'feed_update') latestFeed = ev;
+          const orders = applyTimelineEvent(ev, dataset, false);
+          if (ev.kind === 'feed_update' && orders) latestFeed = { snapshot: ev.snapshot, orders };
         }
         idx += 1;
       }
 
-      activeNotifRef.current = latestNotif;
       setActiveNotification(latestNotif);
-      setServerBids({});
-      setDecisionsByOrder({});
+      setRecommendations({});
+      setDecisions({});
       lastAnnouncedOrderIdRef.current = null;
       nextEventIdxRef.current = idx;
       currentMsRef.current = clamped;
       setCurrentMs(clamped);
+
+      if (clamped === timeline.endMs) {
+        dispatchToAssistant({ type: 'shift_end', event_id: nextEventId('end'), ts: formatVirtualTs(clamped) });
+        setIsPlaying(false);
+        return;
+      }
 
       // Re-sync assistant state at seek target without replaying historical alerts
       dispatchToAssistant({
@@ -601,20 +625,17 @@ export function useShiftSimulator() {
         ts: formatVirtualTs(clamped),
         shift_id: dataset.selectedShift.shift_id,
         driver_id: dataset.selectedShift.driver_id,
-        driver_zone: driverZone,
-        passenger_in_car: passengerInCarRef.current,
-        filters: filtersRef.current,
+        driver_zone: latestFeed ? latestFeed.snapshot.driver_zone : dataset.snapshots[0]?.driver_zone ?? null,
+        passenger_in_car: driverStateRef.current.passenger_in_car,
+        filters: driverStateRef.current.filters,
       });
       if (assistantModeRef.current === 'ws') {
         if (latestFeed) {
-          const snapshot = latestFeed.snapshot;
+          const { snapshot, orders } = latestFeed;
           dispatchToAssistant({
             type: 'feed_update', event_id: nextEventId('seek_feed'), ts: formatVirtualTs(clamped),
             driver_zone: snapshot.driver_zone, radius_m: snapshot.radius_m,
-            orders: snapshot.order_ids.map((id, index) => ({
-              ...enrichOrder(id, snapshot.pickup_m[index] ?? null, dataset.ordersById),
-              pickup_duration_s: snapshot.pickup_duration_s?.[index],
-            })),
+            orders,
             added_order_ids: snapshot.order_ids, removed_order_ids: [],
           });
         }
@@ -625,13 +646,15 @@ export function useShiftSimulator() {
             order_id, driver_zone, price, pickup_m, wave, ttl_s: ttlSeconds, order,
           });
         }
-        if (clamped === timeline.endMs) {
-          dispatchToAssistant({ type: 'shift_end', event_id: nextEventId('end'), ts: formatVirtualTs(clamped) });
-          setIsPlaying(false);
-        }
+      } else {
+        const notificationOrder = latestNotif && {
+          ...(latestNotif.order ?? enrichOrder(latestNotif.order_id, latestNotif.pickup_m, dataset.ordersById)),
+          passenger_price: latestNotif.price,
+        };
+        mockAssistantRef.current.restoreOrders(latestFeed?.orders ?? [], notificationOrder);
       }
     },
-    [timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, driverZone]
+    [timeline, dataset, applyTimelineEvent, dispatchToAssistant, nextEventId, setActiveNotification, setDecisions]
   );
 
   const sendDriverText = useCallback(
@@ -667,24 +690,25 @@ export function useShiftSimulator() {
     [appendTranscriptAndLog, dispatchToAssistant, nextEventId]
   );
 
-  const updateDriverState = useCallback(
-    (nextFilters: DriverFilters, nextPassengerInCar: boolean) => {
-      setFilters(nextFilters);
-      setPassengerInCar(nextPassengerInCar);
-      if (nextPassengerInCar) {
-        speechOutRef.current.stopAll();
-      }
-      if (!datasetRef.current) return;
-      dispatchToAssistant({
-        type: 'driver_state_changed',
-        event_id: nextEventId('state'),
-        ts: formatVirtualTs(currentMsRef.current),
-        passenger_in_car: nextPassengerInCar,
-        filters: nextFilters,
-      });
-    },
-    [dispatchToAssistant, nextEventId]
-  );
+  const updateDriverSettings = useCallback((patch: Parameters<typeof mergeDriverState>[1]) => {
+    const previous = driverStateRef.current;
+    const next = applyDriverState(patch);
+    if (next === previous || !datasetRef.current) return;
+    dispatchToAssistant({
+      type: 'driver_state_changed',
+      event_id: nextEventId('state'),
+      ts: formatVirtualTs(currentMsRef.current),
+      ...next,
+    });
+  }, [applyDriverState, dispatchToAssistant, nextEventId]);
+
+  const updateFilters = useCallback((filters: Partial<DriverFilters>) => {
+    updateDriverSettings({ filters });
+  }, [updateDriverSettings]);
+
+  const togglePassenger = useCallback(() => {
+    updateDriverSettings({ passenger_in_car: !driverStateRef.current.passenger_in_car });
+  }, [updateDriverSettings]);
 
   const toggleMicrophone = useCallback(async () => {
     setVoiceError(null);
@@ -721,7 +745,7 @@ export function useShiftSimulator() {
 
   const connectWs = useCallback(() => {
     setWsError(null);
-    wsBridgeRef.current?.connect(wsUrl, () => formatVirtualTs(currentMsRef.current));
+    wsBridgeRef.current?.connect(wsUrl, () => formatVirtualTs(currentMsRef.current), () => driverStateRef.current);
   }, [wsUrl]);
 
   const disconnectWs = useCallback(() => {
@@ -731,6 +755,7 @@ export function useShiftSimulator() {
   const selectAssistantMode = useCallback((mode: AssistantMode) => {
     if (mode === assistantModeRef.current) return;
     wsBridgeRef.current?.disconnect();
+    wsBridgeRef.current?.reset();
     setIsPlaying(false);
     assistantModeRef.current = mode;
     setAssistantMode(mode);
@@ -738,21 +763,20 @@ export function useShiftSimulator() {
   }, [seekTo]);
 
   const exportLogCsv = useCallback(() => {
-    downloadLogCsv(logEntries, dataset?.selectedShift.shift_id);
-  }, [logEntries, dataset]);
+    downloadLogCsv(transcript, dataset?.selectedShift.shift_id);
+  }, [transcript, dataset]);
 
   const dismissNotification = useCallback(() => {
     const cur = activeNotifRef.current;
     if (!cur) return;
     setActiveNotification(null);
-    activeNotifRef.current = null;
     dispatchToAssistant({
       type: 'notification_expired',
       event_id: nextEventId('exp'),
       ts: formatVirtualTs(currentMsRef.current),
       order_id: cur.order_id,
     });
-  }, [dispatchToAssistant, nextEventId]);
+  }, [dispatchToAssistant, nextEventId, setActiveNotification]);
 
   return {
     dataset,
@@ -764,6 +788,7 @@ export function useShiftSimulator() {
     loadSampleShift,
 
     isPlaying,
+    shiftPhase,
     speed,
     setSpeed,
     currentMs,
@@ -776,7 +801,7 @@ export function useShiftSimulator() {
     driverZone,
     radiusM,
     feedOrders: assistantMode === 'ws'
-      ? feedOrders.map((order) => ({ ...order, recommended_price: serverBids[order.order_id] ?? null }))
+      ? feedOrders.map((order) => ({ ...order, recommended_price: recommendations[order.order_id] ?? null }))
       : feedOrders,
     activeNotification,
     dismissNotification,
@@ -787,11 +812,13 @@ export function useShiftSimulator() {
     setSoundEnabled,
     processLocally,
     setProcessLocally,
-    updateDriverState,
+    updateFilters,
+    togglePassenger,
 
     skippedOrders,
     transcript,
-    logEntries,
+    logEntries: transcript,
+    recommendations,
     simulationEvents,
     decisionsByOrder,
 

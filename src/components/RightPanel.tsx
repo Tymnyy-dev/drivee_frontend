@@ -12,7 +12,7 @@ interface RightPanelProps {
   transcript: TranscriptItem[];
   skippedOrders: SkippedOrderItem[];
   filters: DriverFilters;
-  onUpdateFilters: (next: DriverFilters) => void;
+  onUpdateFilters: (patch: Partial<DriverFilters>) => void;
   isListening: boolean;
   interimSpeech: string;
   voiceError: string | null;
@@ -98,7 +98,7 @@ export function RightPanel({
               type="button"
               className="badge badge-warn"
               style={{ border: 'none' }}
-              onClick={() => onUpdateFilters({ ...filters, min_price: null })}
+              onClick={() => onUpdateFilters({ min_price: null })}
             >
               От {filters.min_price} ₽ ×
             </button>
@@ -108,7 +108,7 @@ export function RightPanel({
               type="button"
               className="badge badge-warn"
               style={{ border: 'none' }}
-              onClick={() => onUpdateFilters({ ...filters, max_pickup_m: null })}
+              onClick={() => onUpdateFilters({ max_pickup_m: null })}
             >
               Подача ≤ {formatDistanceMeters(filters.max_pickup_m)} ×
             </button>
@@ -118,7 +118,7 @@ export function RightPanel({
               type="button"
               className="badge badge-warn"
               style={{ border: 'none' }}
-              onClick={() => onUpdateFilters({ ...filters, excluded_zones: [] })}
+              onClick={() => onUpdateFilters({ excluded_zones: [] })}
             >
               Без зон: {filters.excluded_zones.join(', ')} ×
             </button>

@@ -1,3 +1,4 @@
+import type { DriverState } from '../core/driverState';
 import type { AssistantApi, AssistantBusEvent, AssistantPlugin } from '../types/simulator';
 import type { ClientWsMessage, DriverEconomics } from '../types/ws';
 import { encodeShiftMessage, makeShiftMessage, shiftEconomics, shiftFilters } from './shiftProtocol';
@@ -15,7 +16,7 @@ export class WsAssistantBridge implements AssistantPlugin {
   private feed: Snapshot<'feed_update'> | null = null;
   private notification: Snapshot<'notification'> | null = null;
   private shiftGeneration = 0;
-  private decisions = new Set<number>();
+  private readonly skippedOrderIds = new Set<number>();
   private readonly recentAssistantMessages = new Set<string>();
 
   constructor(
@@ -24,7 +25,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     private readonly economics?: unknown,
   ) {}
 
-  connect(url: string, currentTs: () => string): void {
+  connect(url: string, currentTs: () => string, currentDriverState: () => DriverState): void {
     this.disconnect();
     this.onStatus('connecting');
     try {
@@ -36,8 +37,9 @@ export class WsAssistantBridge implements AssistantPlugin {
         if (!this.shift) return;
         const ts = currentTs();
         try {
+          const { filters, passenger_in_car } = currentDriverState();
           const shift = { ...this.shift, ts, payload: {
-            ...this.shift.payload, filters: shiftFilters(this.shift.payload.filters),
+            ...this.shift.payload, filters: shiftFilters(filters), passenger_in_car,
           } };
           this.send(encodeShiftMessage(shift, this.shiftGeneration));
           if (this.feed) this.send(encodeShiftMessage({ ...this.feed, ts }, this.shiftGeneration));
@@ -80,25 +82,25 @@ export class WsAssistantBridge implements AssistantPlugin {
   reset(): void {
     this.shiftGeneration += 1;
     this.clearSnapshots();
-    this.recentAssistantMessages.clear();
   }
 
   private clearSnapshots(): void {
     this.shift = null;
     this.feed = null;
     this.notification = null;
-    this.decisions.clear();
+    this.skippedOrderIds.clear();
+    this.recentAssistantMessages.clear();
   }
 
   onEvent(event: AssistantBusEvent, api: AssistantApi): void {
     this.api = api;
     if (event.type === 'order_added' || event.type === 'order_removed') return;
-    if (event.type === 'shift_end' && !this.shift) return;
-    if (event.type === 'notification' && this.decisions.has(event.order_id)) return;
     if (event.type === 'driver_utterance' && (!this.shift || !this.isConnected())) {
       this.onError('Команда не отправлена. Подключитесь к Buddee и запустите смену.');
       return;
     }
+    if (!this.shift && event.type !== 'shift_start') return;
+    if (event.type === 'notification' && this.skippedOrderIds.has(event.order_id)) return;
 
     let economics: DriverEconomics | undefined;
     if (event.type === 'shift_start' && this.economics !== undefined) {
@@ -112,7 +114,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     try {
       const message = makeShiftMessage(event, economics);
       if (message.type === 'feed_update') {
-        message.payload.orders = message.payload.orders.filter(order => !this.decisions.has(order.order_id));
+        message.payload.orders = message.payload.orders.filter(order => !this.skippedOrderIds.has(order.order_id));
       }
       const generation = this.shiftGeneration + (message.type === 'shift_start' ? 1 : 0);
       const serialized = encodeShiftMessage(message, generation);
@@ -133,9 +135,6 @@ export class WsAssistantBridge implements AssistantPlugin {
           break;
         case 'notification_expired':
           if (this.notification?.payload.order_id === message.payload.order_id) this.notification = null;
-          break;
-        case 'driver_state_changed':
-          if (this.shift) Object.assign(this.shift.payload, message.payload);
           break;
       }
       this.send(serialized);
@@ -164,7 +163,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     }
 
     const api = this.api;
-    if (!api) return;
+    if (!api || !this.shift) return;
     switch (msg.type) {
       case 'assistant_message': {
         const key = JSON.stringify(msg);
@@ -183,12 +182,10 @@ export class WsAssistantBridge implements AssistantPlugin {
         break;
       case 'state_sync': {
         const { driver_decision, filters, passenger_in_car } = msg.payload;
-        if (this.shift && filters) this.shift.payload.filters = filters;
-        if (this.shift && passenger_in_car !== undefined) this.shift.payload.passenger_in_car = passenger_in_car;
-
-        const skip = driver_decision?.decision === 'skip' ? driver_decision : undefined;
+        const skip = driver_decision?.decision === 'skip' && !this.skippedOrderIds.has(driver_decision.order_id)
+          ? driver_decision : undefined;
         if (skip) {
-          this.decisions.add(skip.order_id);
+          this.skippedOrderIds.add(skip.order_id);
           if (this.feed) this.feed.payload.orders = this.feed.payload.orders.filter(order => order.order_id !== skip.order_id);
           if (this.notification?.payload.order_id === skip.order_id) this.notification = null;
         }

@@ -34,6 +34,14 @@ export class MockAssistant implements AssistantPlugin {
     this.lastAnnouncedId = null;
   }
 
+  restoreOrders(orders: OrderSnapshot[], notification: OrderSnapshot | null): void {
+    for (const order of orders) this.lastOrdersById.set(order.order_id, order);
+    if (notification) {
+      this.lastOrdersById.set(notification.order_id, notification);
+      this.activeNotificationId = notification.order_id;
+    }
+  }
+
   onEvent(event: AssistantBusEvent, api: AssistantApi): void {
     switch (event.type) {
       case 'shift_start': {
@@ -54,6 +62,10 @@ export class MockAssistant implements AssistantPlugin {
         this.passengerInCar = event.passenger_in_car;
         break;
       }
+
+      case 'shift_end':
+        this.reset();
+        break;
 
       case 'feed_update': {
         this.handleFeedUpdate(event, api);
