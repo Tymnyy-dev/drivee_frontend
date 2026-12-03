@@ -113,7 +113,7 @@ export class PiperSpeechOutput extends EventTarget {
 
   async speak(text, {parts, split = true, quiet = false, play = true, cache = true, replyId, commandId,
     trim = this.options.trim, trace = false, observeSegments = false,
-    isCurrent = () => true, onOutputStart, waitForEnd = false, rate = 1} = {}) {
+    isCurrent = () => true, onOutputStart, onPlaybackChange, waitForEnd = false, rate = 1} = {}) {
     this.cancel();
     if (quiet) return {cancelled: true};
     const generation = this.#generation;
@@ -126,6 +126,14 @@ export class PiperSpeechOutput extends EventTarget {
     let scheduledEnd = 0;
     let startPromise;
     const endings = [];
+    let audibleSegments = 0;
+    const markAudible = (entry) => {
+      if (!onPlaybackChange || entry.outputEnd || !this.#playing.has(entry)) return;
+      entry.outputEnd = () => {
+        if (--audibleSegments === 0) onPlaybackChange(false);
+      };
+      if (++audibleSegments === 1) onPlaybackChange(true);
+    };
     const valid = () => {
       if (generation !== this.#generation) return false;
       if (isCurrent()) return true;
@@ -192,10 +200,10 @@ export class PiperSpeechOutput extends EventTarget {
         result.durationMs += buffer.duration * 1000;
         const node = audio.createBufferSource();
         node.buffer = buffer;
-        const meter = index === 0 || observeSegments ? new AudioWorkletNode(audio, "output-meter", {
+        const meter = index === 0 || observeSegments || onPlaybackChange ? new AudioWorkletNode(audio, "output-meter", {
           outputChannelCount: [1],
         }) : null;
-        const entry = {node, meter, finish: null, end: null};
+        const entry = {node, meter, finish: null, end: null, outputEnd: null};
         if (waitForEnd) endings.push(new Promise(resolve => { entry.end = resolve; }));
         this.#playing.add(entry);
         node.onended = () => this.#finish(entry);
@@ -222,6 +230,7 @@ export class PiperSpeechOutput extends EventTarget {
             }
             mark("graph-signal", { contextTime: data.contextTime });
             this.#emit("output-start", {...result, ...ids});
+            markAudible(entry);
             onOutputStart?.();
             if (observeSegments) this.#emit("segment-start", {index,contextTime:data.contextTime});
             entry.finish?.();
@@ -231,7 +240,8 @@ export class PiperSpeechOutput extends EventTarget {
         } else if (meter) {
           meter.port.onmessage = ({data}) => {
             if (generation === this.#generation && !data.ping) {
-              this.#emit("segment-start", {index,contextTime:data.contextTime});
+              if (onPlaybackChange && valid()) markAudible(entry);
+              if (observeSegments) this.#emit("segment-start", {index,contextTime:data.contextTime});
             }
           };
           node.connect(meter).connect(audio.destination);
@@ -280,6 +290,7 @@ export class PiperSpeechOutput extends EventTarget {
     entry.finish?.();
     entry.finish = null;
     entry.end?.();
+    entry.outputEnd?.();
     entry.node.disconnect();
     entry.meter?.disconnect();
     entry.meter?.port.close();

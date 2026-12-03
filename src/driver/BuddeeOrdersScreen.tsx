@@ -1,0 +1,86 @@
+import { Minus, Search } from 'lucide-react';
+import { useState } from 'react';
+import { formatDistanceMeters } from '../core/time';
+import type { FeedOrder, HistoricalFeed } from '../replay/replayFeed';
+import type { OrderSnapshot } from '../types/ws';
+
+export function BuddeeOrdersScreen({
+  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, onBack, onOrders, onSelectOrder,
+}: {
+  orders: readonly OrderSnapshot[];
+  recommendedIds: ReadonlySet<number>;
+  historicalFeed: HistoricalFeed | null;
+  serverReplay: boolean;
+  hasFeedSnapshot: boolean;
+  onShift: boolean;
+  demo: boolean;
+  onBack: () => void;
+  onOrders: () => void;
+  onSelectOrder: (order: FeedOrder) => void;
+}) {
+  const [showOtherOrders, setShowOtherOrders] = useState(false);
+  const recommended = serverReplay ? [] : orders.filter(order => recommendedIds.has(order.order_id));
+  const others: readonly FeedOrder[] = serverReplay ? historicalFeed?.orders ?? []
+    : orders.filter(order => !recommendedIds.has(order.order_id));
+  const hasSnapshot = serverReplay ? historicalFeed !== null : hasFeedSnapshot;
+  const empty = hasSnapshot && !recommended.length && !others.length;
+  const noRecommendations = !serverReplay && hasSnapshot && !recommended.length && others.length > 0;
+  const showSearch = noRecommendations && !showOtherOrders;
+  const showStatus = !hasSnapshot || empty || showSearch;
+
+  const renderOrders = (items: readonly FeedOrder[], highlighted: boolean, offset = 0) => items.map((order, index) => {
+    const price = highlighted ? order.recommended_price ?? order.passenger_price : order.passenger_price;
+    return <button key={order.order_id} type="button" className={`buddee-queue-order${highlighted ? ' highlighted' : ''}`}
+      aria-label={`Заказ #${order.order_id}`} onClick={() => onSelectOrder(order)}>
+      <span className="buddee-order-number" aria-hidden="true">{offset + index + 1}</span>
+      <span className="buddee-route-compact">
+        <span>Зона {order.from_zone ?? '—'}</span>
+        <span>Зона {order.to_zone ?? '—'}</span>
+      </span>
+      <strong>{price == null ? '—' : `${price} ₽`}</strong>
+      <small>Подача {formatDistanceMeters(order.pickup_m)}</small>
+      <small className="buddee-order-hint">{highlighted ? demo ? 'Демо-рекомендация' : 'Рекомендация' : 'Подробнее'}</small>
+    </button>;
+  });
+
+  return <section className={`buddee-screen buddee-orders-feed${showSearch ? ' buddee-orders-search' : ''}`}
+    aria-label="Лента заказов Buddee" onKeyDown={event => { if (event.key === 'Escape') onBack(); }}>
+    {showSearch && onShift ? <header className="buddee-listening-header buddee-orders-shift">На смене</header>
+      : <header><h1>Заказы</h1>
+        {serverReplay && historicalFeed && <time dateTime={historicalFeed.sourceTs}>{historicalFeed.sourceTs.replace('T', ' ')}</time>}
+      </header>}
+    <div className={`buddee-body${showStatus ? ' buddee-orders-status' : ''}`}>
+      {showStatus ? <div role="status" className="buddee-orders-message">
+        <div className="buddee-orders-search-icon" aria-hidden="true">
+          <Search size={48} strokeWidth={showSearch ? 2 : 1.6} />
+          {empty && <Minus size={19} />}
+        </div>
+        <h2>{showSearch ? 'Нет подходящих заказов' : empty ? 'Пока нет заказов' : 'Ожидаем первый снимок'}</h2>
+        <p>{showSearch ? 'В ленте есть другие заказы'
+          : empty ? serverReplay ? 'В текущем снимке ленты заказов нет.' : 'Продолжаем поиск. Новые заказы появятся здесь автоматически.'
+          : 'Снимок ленты пока не получен.'}</p>
+        {showSearch && <div className="buddee-listening-transcript">
+          <small>Рекомендации Buddee</small>
+          <p>Пока нет рекомендаций среди доступных заказов.</p>
+        </div>}
+      </div> : <>
+        {recommended.length > 0 && <section aria-label="Рекомендуемые заказы" className="buddee-orders-recommended">
+          <h2>Рекомендую</h2>{renderOrders(recommended, true)}
+        </section>}
+        {others.length > 0 && <section aria-label={serverReplay ? 'Историческая лента заказов' : 'Другие заказы'}>
+          <h2>{serverReplay ? `Исторические заказы (${others.length})` : 'Другие заказы'}</h2>
+          {renderOrders(others, false, recommended.length)}
+        </section>}
+      </>}
+    </div>
+    <footer className="buddee-footer buddee-orders-footer">
+      <button type="button" className={`buddee-orders-return ${showStatus ? 'buddee-secondary' : 'buddee-link'}`}
+        onClick={onBack}>К помощнику</button>
+      {noRecommendations && <button type="button" className={showSearch ? 'buddee-primary buddee-orders-return' : 'buddee-secondary buddee-orders-return'}
+        onClick={() => setShowOtherOrders(value => !value)}>
+        {showOtherOrders ? 'К поиску рекомендаций' : `Другие заказы (${others.length})`}
+      </button>}
+      {showSearch && <button type="button" className="buddee-link" onClick={onOrders}>К заказам</button>}
+    </footer>
+  </section>;
+}

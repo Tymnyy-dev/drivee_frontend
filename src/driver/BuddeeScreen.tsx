@@ -1,14 +1,21 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Mic, Settings2 } from 'lucide-react';
 import { getMockFilterReason } from '../assistant/mockAssistant';
-import { formatDistanceMeters, formatVirtualTs } from '../core/time';
+import { formatVirtualTs } from '../core/time';
 import { useSimulator } from '../simulation/SimulatorProvider';
-import type { FeedOrder } from '../replay/replayFeed';
 import { canStartReplay } from '../replay/replayClient';
 import { replayStatusLabels } from '../replay/replayProtocol';
 import type { useServerReplay } from '../replay/useServerReplay';
+import type { LoadedShiftDataset } from '../types/dataset';
+import { BuddeeGuide } from './BuddeeGuide';
+import { ShiftOnboarding } from './ShiftOnboarding';
+import { BuddeeVoiceScreen } from './BuddeeVoiceScreen';
 
 const wave = [10, 18, 26, 34, 46, 34, 26, 18, 56, 18, 24, 38, 52, 38, 24, 16, 10];
+
+type PendingShift =
+  | { source: 'csv'; dataset: LoadedShiftDataset; mode: 'mock' | 'ws' }
+  | { source: 'replay'; selectionId: string; runId: string | null };
 
 export function BuddeeHeader({ subtitle }: { subtitle: string }) {
   return <header className="buddee-heading"><h1>Buddee</h1><p>{subtitle}</p></header>;
@@ -23,38 +30,72 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
     .map(order => order.order_id));
 }
 
-export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder, replay }: {
+export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, hasOrders }: {
   history: ReactNode;
   onBack: () => void;
   onSetup: () => void;
-  onSelectOrder: (order: FeedOrder) => void;
+  onOpenFeed: () => void;
   replay: ReturnType<typeof useServerReplay>;
+  hasOrders: boolean;
 }) {
   const sim = useSimulator();
   const [showHistory, setShowHistory] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [voiceScreenOpen, setVoiceScreenOpen] = useState(false);
+  const [pendingShift, setPendingShift] = useState<PendingShift | null>(null);
+  const startRequest = useRef<PendingShift | null>(null);
   const started = sim.shiftPhase === 'active';
   const ended = sim.shiftPhase === 'ended';
   const listening = sim.isListening;
-  const recommendedIds = getRecommendedIds(sim);
-  const orders = sim.feedOrders.filter((order) => !sim.decisionsByOrder[order.order_id]);
-  const recommended = orders.filter((order) => recommendedIds.has(order.order_id));
-  const others = orders.filter((order) => !recommendedIds.has(order.order_id));
-  const subtitle = listening ? 'Голосовой помощник' : replay ? 'Серверный прогон' : ended ? 'Смена завершена'
-    : !started ? 'Перед сменой' : orders.length ? 'Лента заказов' : 'Между заказами';
+  const activeVoiceScreen = !replay && started && !showHistory && !showGuide;
+  if (activeVoiceScreen && sim.voiceActivity !== 'idle' && !voiceScreenOpen) setVoiceScreenOpen(true);
+  if (!started && voiceScreenOpen) setVoiceScreenOpen(false);
+  const prepared = replay?.state?.prepared;
+  const csvReady = Boolean(sim.dataset && sim.timeline && !sim.isLoading && !sim.isPlaying &&
+    !started && !ended && (sim.assistantMode === 'mock' || sim.wsStatus === 'connected'));
+  const startReady = replay ? canStartReplay(replay) : csvReady;
+  const sameShift = pendingShift?.source === 'csv'
+    ? !replay && pendingShift.dataset === sim.dataset && pendingShift.mode === sim.assistantMode
+    : pendingShift?.source === 'replay' && pendingShift.selectionId === prepared?.id && pendingShift.runId === replay?.state?.runId;
+  if (pendingShift && (!startReady || !sameShift)) setPendingShift(null);
+  useLayoutEffect(() => {
+    startRequest.current = pendingShift;
+    return () => { startRequest.current = null; };
+  }, [pendingShift]);
 
-  const renderOrders = (items: FeedOrder[], highlighted: boolean) => items.map((order) => (
-    <button key={order.order_id} type="button" className={`buddee-queue-order${highlighted ? ' highlighted' : ''}`}
-      onClick={() => onSelectOrder(order)}>
-      <span className="buddee-order-number">#{order.order_id}</span>
-      <span className="buddee-route-compact">
-        <span>Зона {order.from_zone ?? '—'}</span>
-        <span>Зона {order.to_zone ?? '—'}</span>
-      </span>
-      <strong>{(highlighted ? order.recommended_price ?? order.passenger_price : order.passenger_price) ?? '—'} ₽</strong>
-      <small>Подача {formatDistanceMeters(order.pickup_m)}</small>
-      {highlighted && <small className="buddee-accent">{sim.assistantMode === 'mock' ? 'Демо-рекомендация' : 'Рекомендация'}</small>}
-    </button>
-  ));
+  function openOnboarding() {
+    if (!startReady || startRequest.current) return;
+    const next: PendingShift | null = replay
+      ? prepared && replay.state ? { source: 'replay', selectionId: prepared.id, runId: replay.state.runId } : null
+      : sim.dataset ? { source: 'csv', dataset: sim.dataset, mode: sim.assistantMode } : null;
+    if (!next) return;
+    startRequest.current = next;
+    setPendingShift(next);
+  }
+
+  function closeOnboarding() {
+    startRequest.current = null;
+    setPendingShift(null);
+  }
+
+  function finishOnboarding() {
+    if (!pendingShift || startRequest.current !== pendingShift || !startReady || !sameShift) return;
+    closeOnboarding();
+    if (replay) replay.start();
+    else sim.play();
+  }
+
+  const subtitle = listening ? 'Голосовой помощник' : replay ? 'Серверный прогон' : ended ? 'Смена завершена'
+    : !started ? 'Перед сменой' : 'На смене';
+
+  if (showGuide) return <BuddeeGuide onClose={() => setShowGuide(false)} />;
+  if (pendingShift) return <ShiftOnboarding microphoneAvailable={!replay} onContinue={finishOnboarding}
+    onClose={closeOnboarding} onBackToOrders={() => { closeOnboarding(); onBack(); }} />;
+
+  if (activeVoiceScreen && voiceScreenOpen) return <BuddeeVoiceScreen onBack={onBack} onOverview={() => {
+    sim.leaveVoiceScreen();
+    setVoiceScreenOpen(false);
+  }} />;
 
   return <section className="buddee-screen" aria-label="Buddee">
     <div className="buddee-toolbar">
@@ -86,11 +127,6 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder, replay }
           {replay.connection === 'connected' && !replay.state?.prepared && <p>Подготовьте смену в панели симулятора.</p>}
           {replay.error && <p role="alert">{replay.error}</p>}
           <p>Голосовые команды недоступны в историческом прогоне.</p>
-          {replay.feed && <section aria-label="Историческая лента заказов">
-            <h2>Заказы ({replay.feed.orders.length})</h2>
-            <time dateTime={replay.feed.sourceTs}>{replay.feed.sourceTs.replace('T', ' ')}</time>
-            {replay.feed.orders.length ? renderOrders(replay.feed.orders, false) : <p>В текущем снимке ленты заказов нет.</p>}
-          </section>}
         </> : ended ? <>
           <h2>Решений за смену</h2>
           <strong className="buddee-metric">{Object.keys(sim.decisionsByOrder).length}</strong>
@@ -98,11 +134,8 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder, replay }
         </> : !started ? <>
           <h2>{sim.dataset ? `Смена №${sim.dataset.selectedShift.shift_id}` : 'Загрузите смену'}</h2>
           {sim.timeline && <strong className="buddee-metric">{formatVirtualTs(sim.timeline.startMs).slice(11, 16)}</strong>}
-        </> : orders.length ? <>
-          {recommended.length > 0 && <section aria-label="Рекомендуемые заказы"><h2>Рекомендую</h2>{renderOrders(recommended, true)}</section>}
-          {others.length > 0 && <section aria-label="Другие заказы"><h2>Другие заказы</h2>{renderOrders(others, false)}</section>}
         </> : <>
-          <h2>Ожидаю заказы</h2>
+          <h2>{hasOrders ? 'Заказы доступны' : 'Ожидаю заказы'}</h2>
           {sim.driverZone != null && <p>Текущая зона {sim.driverZone}</p>}
         </>}
       </div>
@@ -110,21 +143,34 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder, replay }
         {!replay && sim.voiceError && <p role="alert">{sim.voiceError}</p>}
         {!replay && !listening && sim.voiceControl.statusText && <p role="status">{sim.voiceControl.statusText}</p>}
         <button type="button" className="buddee-link" onClick={onBack}>К заказам</button>
+        <button type="button" className="buddee-secondary" onClick={onOpenFeed}>Лента заказов</button>
+        <button type="button" className="buddee-link" onClick={() => {
+          sim.leaveVoiceScreen();
+          setShowGuide(true);
+        }}>Мини-гайд</button>
         {!replay && (listening || (started && !ended)) ? (
-          <button type="button" className="buddee-primary" onClick={() => void sim.toggleMicrophone()}
+          <button type="button" className="buddee-primary" onClick={() => {
+            if (started) setVoiceScreenOpen(true);
+            void sim.toggleMicrophone();
+          }}
             disabled={sim.voiceControl.disabled}>
             <Mic size={20} /> {sim.voiceControl.label}
           </button>
         ) : replay ? (
-          <button type="button" className="buddee-primary" onClick={replay.start} disabled={!canStartReplay(replay)}>
+          <button type="button" className="buddee-primary" onClick={openOnboarding} disabled={!startReady}>
             {replay.starting ? 'Запускаем смену…' : 'Начать смену'}
           </button>
         ) : ended ? (
           <button type="button" className="buddee-primary" onClick={onBack}>Готово</button>
         ) : (
-          <button type="button" className="buddee-primary" onClick={sim.dataset ? sim.play : onSetup}>
-            {sim.dataset ? 'Начать смену' : 'Открыть управление сменой'}
-          </button>
+          <>
+            {sim.dataset && sim.assistantMode === 'ws' && sim.wsStatus !== 'connected' &&
+              <p role="status">Подключите Buddee в панели управления сменой.</p>}
+            <button type="button" className="buddee-primary" onClick={sim.dataset ? openOnboarding : onSetup}
+              disabled={Boolean(sim.dataset && !startReady)}>
+              {sim.dataset ? 'Начать смену' : 'Открыть управление сменой'}
+            </button>
+          </>
         )}
       </footer>
     </>}

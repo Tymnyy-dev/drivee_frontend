@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SimulationControls } from '../demo/SimulationControls';
 import { BuddeeScreen } from '../driver/BuddeeScreen';
+import { BuddeeOrdersScreen } from '../driver/BuddeeOrdersScreen';
 import { OrdersScreen } from '../driver/OrdersScreen';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 import { SimulatorProvider } from '../simulation/SimulatorProvider';
@@ -34,7 +35,7 @@ it('shows one start button on Buddee and disables it until the watcher supplies 
   };
   const render = () => renderToStaticMarkup(
     <SimulatorProvider>
-      <BuddeeScreen replay={replay} history={null} onBack={vi.fn()} onSetup={vi.fn()} onSelectOrder={vi.fn()} />
+      <BuddeeScreen replay={replay} hasOrders={false} history={null} onBack={vi.fn()} onSetup={vi.fn()} onOpenFeed={vi.fn()} />
     </SimulatorProvider>,
   );
   expect(render()).toContain('disabled="">Начать смену</button>');
@@ -57,6 +58,17 @@ const feed: HistoricalFeed = {
   orders: [order], sourceTs: '2026-01-02T03:04:05.123456', driverZone: '01', radiusM: null,
 };
 
+it('groups current recommendations and ordinary orders without inventing prices', () => {
+  const current = { ...order, order_id: 101, from_zone: 1, to_zone: null, recommended_price: 500 };
+  const other = { ...current, order_id: 102, recommended_price: null };
+  const markup = renderToStaticMarkup(<BuddeeOrdersScreen orders={[current, other]} recommendedIds={new Set([101])}
+    historicalFeed={null} serverReplay={false} demo={false} hasFeedSnapshot onShift onBack={vi.fn()}
+    onOrders={vi.fn()} onSelectOrder={vi.fn()} />);
+  expect(markup).toMatch(/Рекомендую.*Заказ #101.*500 ₽.*Другие заказы.*Заказ #102/);
+  expect(markup.match(/500 ₽/g)).toHaveLength(1);
+  expect(markup).not.toContain('0 ₽ ·');
+});
+
 it('renders the same historical feed in Orders and in completed Buddee without AI labels', () => {
   const replay: NonNullable<ReturnType<typeof useServerReplay>> = {
     connection: 'connected', sequence: 4, feed, starting: false, error: null, start: vi.fn(),
@@ -67,7 +79,9 @@ it('renders the same historical feed in Orders and in completed Buddee without A
     <SimulatorProvider>
       <OrdersScreen {...shared} serverReplay historicalFeed={feed} recommendedIds={new Set()}
         panelOpen={false} onTogglePanel={vi.fn()} />
-      <BuddeeScreen {...shared} replay={replay} history={null} onBack={vi.fn()} onSetup={vi.fn()} />
+      <BuddeeScreen replay={replay} hasOrders={false} history={null} onBack={vi.fn()} onSetup={vi.fn()} onOpenFeed={vi.fn()} />
+      <BuddeeOrdersScreen {...shared} orders={[]} historicalFeed={feed} serverReplay demo={false}
+        hasFeedSnapshot onShift={false} recommendedIds={new Set()} onBack={vi.fn()} onOrders={vi.fn()} />
     </SimulatorProvider>,
   );
   expect(markup).toContain('Все (1)');

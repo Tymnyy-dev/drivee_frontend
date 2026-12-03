@@ -26,6 +26,14 @@
 }
 
 .driver-content { min-height: 0; overflow: auto; }
+.driver-app:has(> .driver-content > :is(.buddee-listening, .buddee-orders-feed)) {
+  --driver-nav-height: 0px;
+  grid-template-rows: minmax(0, 1fr);
+  background: #373c45;
+}
+.driver-app:has(> .driver-content > :is(.buddee-listening, .buddee-orders-feed)) > .driver-nav { display: none; }
+.driver-app--notification { --driver-nav-height: 0px; grid-template-rows: minmax(0, 1fr); }
+.driver-app--notification > .driver-nav { display: none; }
 .driver-content > .panel { height: 100%; }
 .driver-content .panel-right { border-left: 0; }
 .driver-message { padding: 16px; }

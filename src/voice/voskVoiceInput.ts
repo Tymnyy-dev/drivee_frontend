@@ -231,7 +231,7 @@ export class VoskVoiceInput implements VoiceInput {
       this.callbacks.onFinalText?.(text, formatRealTs(), {
         speechEnd: session.lastSpeechAt, manualStop: session.stoppedAt, final: resultAt,
       });
-    }
+    } else this.callbacks.onNoSpeech?.();
   }
 
   private release(session: Session): void {

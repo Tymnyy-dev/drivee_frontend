@@ -29,7 +29,7 @@ import { maySpeakReply } from '../voice/voiceReplyPolicy';
 import { VoskVoiceInput, type VoskVoiceState } from '../voice/voskVoiceInput';
 import { WhisperAudioSession, type WhisperAudioState } from '../voice/whisperAudioSession';
 import { selectRecognitionEngine, VoiceTurnOwner, whisperTranscriptEntry,
-  type RecognitionMode, type VoiceControl } from '../voice/hybridVoice';
+  type RecognitionMode, type VoiceActivity, type VoiceControl } from '../voice/hybridVoice';
 
 export type AssistantMode = 'mock' | 'ws';
 
@@ -60,6 +60,8 @@ export function useShiftSimulator() {
   const [radiusM, setRadiusM] = useState<number>(0);
   const [recommendations, setRecommendations] = useState<Record<number, number | null>>({});
   const [feedOrders, setFeedOrders] = useState<OrderSnapshot[]>([]);
+  const [hasFeedSnapshot, setHasFeedSnapshot] = useState(false);
+  const [bidConfirmation, setBidConfirmation] = useState<{ commandId: string; orderId: number; amount: number } | null>(null);
   const [activeNotification, renderNotification] = useState<ActiveNotification | null>(null);
 
   const [driverState, setDriverState] = useState<DriverState>({
@@ -83,6 +85,8 @@ export function useShiftSimulator() {
   const [voiceStatus, setVoiceStatus] = useState<VoskVoiceState>('idle');
   const [interimSpeech, setInterimSpeech] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voskNoSpeech, setVoskNoSpeech] = useState(false);
+  const [playingReply, setPlayingReply] = useState<{ id: string; text: string } | null>(null);
   const [recognitionMode, setRecognitionModeState] = useState<RecognitionMode>('auto');
   const [whisperState, setWhisperState] = useState<WhisperAudioState | null>(null);
   const whisperFallbackRef = useRef(false);
@@ -111,6 +115,7 @@ export function useShiftSimulator() {
   const voicePreparationRef = useRef<Promise<void> | null>(null);
   const piperPreparationRef = useRef<Promise<void> | null>(null);
   const activeVoiceCommandRef = useRef<string | null>(null);
+  const capturedCommandRef = useRef<string | null>(null);
   const voiceInputRef = useRef<VoskVoiceInput | null>(null);
   const voiceCommandRef = useRef<(text: string, realTs: string, orderId?: number, timing?: VoiceTiming) => void>(() => {});
 
@@ -120,6 +125,7 @@ export function useShiftSimulator() {
   const eventSeqRef = useRef(1);
   const currentMsRef = useRef(0);
   const activeNotifRef = useRef<ActiveNotification | null>(null);
+  const notificationSequence = useRef(0);
   const driverStateRef = useRef(driverState);
   const decisionsRef = useRef(decisionsByOrder);
   const soundEnabledRef = useRef(true);
@@ -141,11 +147,14 @@ export function useShiftSimulator() {
 
   const cancelSpeech = useCallback((reason = 'cancelled') => {
     activeVoiceCommandRef.current = null;
+    capturedCommandRef.current = null;
+    setPlayingReply(null);
     speechQueue.cancel(reason);
     speechOutRef.current?.cancel();
   }, [speechQueue]);
 
   const resetVoiceContext = useCallback(() => {
+    setVoskNoSpeech(false);
     const whisper = whisperSessionRef.current;
     const resultPending = whisper?.state.phase === 'waiting-transcript' || whisper?.state.phase === 'unconfirmed';
     whisperSessionRef.current = null;
@@ -176,8 +185,9 @@ export function useShiftSimulator() {
   }, []);
 
   const setActiveNotification = useCallback((notification: ActiveNotification | null) => {
-    activeNotifRef.current = notification;
-    renderNotification(notification);
+    const presented = notification ? { ...notification, presentationId: ++notificationSequence.current } : null;
+    activeNotifRef.current = presented;
+    renderNotification(presented);
     speechQueue.refresh();
   }, [speechQueue]);
 
@@ -215,6 +225,7 @@ export function useShiftSimulator() {
 
   const createAssistantApi = useCallback((): AssistantApi => {
     return {
+      onBidConfirmed: setBidConfirmation,
       say: (input) => {
         const ts = input.ts ?? formatVirtualTs(currentMsRef.current);
         const orderId = input.order_id ?? null;
@@ -249,8 +260,14 @@ export function useShiftSimulator() {
             : driverStateRef.current.passenger_in_car ? 'passenger' : 'not-authorized-to-speak');
           return;
         }
+        const onPlaybackChange = commandId ? (playing: boolean) => {
+          if (playing && !canSpeak()) return;
+          setPlayingReply(previous => playing ? { id: replyId, text: input.text }
+            : previous?.id === replyId ? null : previous);
+        } : undefined;
         if (assistantModeRef.current === 'ws' && voiceTurns.current?.engine !== 'whisper') {
-          void piper.speak(input.text, { commandId, replyId, rate: speechRatesRef.current.reply, isCurrent: canSpeak })
+          void piper.speak(input.text, { commandId, replyId, rate: speechRatesRef.current.reply,
+            isCurrent: canSpeak, onPlaybackChange })
             .catch(() => setVoiceError('Piper не смог озвучить ответ.'));
           return;
         }
@@ -273,7 +290,7 @@ export function useShiftSimulator() {
           play: async (stillCurrent) => {
             try {
               await piper.speak(input.spokenText ?? input.text, {
-                commandId, replyId, rate, waitForEnd: true, isCurrent: stillCurrent,
+                commandId, replyId, rate, waitForEnd: true, isCurrent: stillCurrent, onPlaybackChange,
                 onOutputStart: () => {
                   if (presenting) {
                     heardOrderRef.current = presenting;
@@ -398,7 +415,7 @@ export function useShiftSimulator() {
       setSimulationEvents((entries) => [...entries, event]);
     }
     if (assistantModeRef.current === 'ws') {
-      wsBridgeRef.current?.onEvent(event, assistantApiRef.current);
+      return wsBridgeRef.current?.onEvent(event, assistantApiRef.current);
     } else {
       const api = assistantApiRef.current;
       mockAssistantRef.current.onEvent(event, event.type === 'driver_utterance' ? {
@@ -406,8 +423,20 @@ export function useShiftSimulator() {
         setSoundEnabled,
         say: (input) => api.say({ ...input, replyToEventId: event.event_id }),
       } : api);
+      return true;
     }
   }, [cancelSpeech, resetVoiceContext, setActiveNotification, setSoundEnabled]);
+
+  const dismissNotification = useCallback((expected?: ActiveNotification, atMs = currentMsRef.current) => {
+    const current = activeNotifRef.current;
+    if (!current || (expected && current !== expected)) return;
+    setActiveNotification(null);
+    dispatchToAssistant({ type: 'notification_expired', event_id: nextEventId('exp'),
+      ts: formatVirtualTs(atMs), order_id: current.order_id });
+  }, [dispatchToAssistant, nextEventId, setActiveNotification]);
+
+  const isNotificationCurrent = useCallback((notification: ActiveNotification) =>
+    activeNotifRef.current === notification && currentMsRef.current < notification.expiresAtMs, []);
 
   const applyTimelineEvent = useCallback(
     (event: TimelineEvent, currentDs: LoadedShiftDataset, notifyAssistant: boolean) => {
@@ -439,11 +468,14 @@ export function useShiftSimulator() {
 
         const { added, removed } = diffOrderIds(prevOrderIdsRef.current, snap.order_ids);
         prevOrderIdsRef.current = snap.order_ids;
+        const notified = activeNotifRef.current;
+        if (notifyAssistant && notified && removed.includes(notified.order_id)) dismissNotification(notified, event.tsMs);
         speechQueue.refresh();
 
         setDriverZone(snap.driver_zone);
         setRadiusM(snap.radius_m);
         setFeedOrders(orders);
+        setHasFeedSnapshot(true);
 
         if (notifyAssistant) {
           dispatchToAssistant({
@@ -523,7 +555,7 @@ export function useShiftSimulator() {
         }
       }
     },
-    [dispatchToAssistant, nextEventId, setActiveNotification, speechQueue]
+    [dispatchToAssistant, dismissNotification, nextEventId, setActiveNotification, speechQueue]
   );
 
   const initSimulatorFromDataset = useCallback((loaded: LoadedShiftDataset) => {
@@ -552,6 +584,7 @@ export function useShiftSimulator() {
     setDriverZone(loaded.snapshots[0]?.driver_zone ?? null);
     setRadiusM(loaded.snapshots[0]?.radius_m ?? 0);
     setFeedOrders([]);
+    setHasFeedSnapshot(false);
     setActiveNotification(null);
     setSkippedOrders([]);
     setTranscript([]);
@@ -687,6 +720,7 @@ export function useShiftSimulator() {
       prevOrderIdsRef.current = [];
       ordersByIdRef.current.clear();
       setFeedOrders([]);
+      setHasFeedSnapshot(false);
       setActiveNotification(null);
       setRecommendations({});
       setDecisions({});
@@ -725,6 +759,7 @@ export function useShiftSimulator() {
       prevOrderIdsRef.current = [];
       ordersByIdRef.current.clear();
       setFeedOrders([]);
+      setHasFeedSnapshot(false);
       setActiveNotification(null);
       setSkippedOrders([]);
 
@@ -759,7 +794,12 @@ export function useShiftSimulator() {
           }
         } else {
           const orders = applyTimelineEvent(ev, dataset, false);
-          if (ev.kind === 'feed_update' && orders) latestFeed = { snapshot: ev.snapshot, orders };
+          if (ev.kind === 'feed_update' && orders) {
+            const notifiedId = latestNotif?.order_id;
+            if (latestFeed?.orders.some(order => order.order_id === notifiedId) &&
+              !orders.some(order => order.order_id === notifiedId)) latestNotif = null;
+            latestFeed = { snapshot: ev.snapshot, orders };
+          }
         }
         idx += 1;
       }
@@ -830,6 +870,7 @@ export function useShiftSimulator() {
       if (!context) cancelSpeech('new-command');
       const commandId = nextEventId('drv');
       activeVoiceCommandRef.current = commandId;
+      capturedCommandRef.current = timing ? commandId : null;
       const finalNotification = activeNotifRef.current;
       const voiceTarget = context && resolveVoiceOrderTarget(context, voiceGenerationRef.current, (target) => {
         if (decisionsRef.current[target.orderId]) return false;
@@ -868,7 +909,7 @@ export function useShiftSimulator() {
       });
 
       performance.mark('buddee.voice.command-dispatch', { detail: { commandId } });
-      dispatchToAssistant({
+      const sent = dispatchToAssistant({
         type: 'driver_utterance',
         event_id: commandId,
         ts,
@@ -879,6 +920,7 @@ export function useShiftSimulator() {
         active_notification_order_id: activeNotifRef.current?.order_id ?? null,
         last_announced_order_id: lastAnnouncedOrderIdRef.current,
       });
+      return { commandId, sent: sent === true };
     },
     [appendTranscriptAndLog, cancelSpeech, dispatchToAssistant, nextEventId]
   );
@@ -947,6 +989,10 @@ export function useShiftSimulator() {
       },
       onInterimText: setInterimSpeech,
       onError: (message) => setVoiceError(message || null),
+      onNoSpeech: () => {
+        const turn = voiceTurns.current;
+        if (turn && voiceTurns.consume(turn, 'vosk')) setVoskNoSpeech(true);
+      },
       onFinalText: (text, realTs, timing) => {
         const turn = voiceTurns.current;
         if (turn && voiceTurns.consume(turn, 'vosk')) voiceCommandRef.current(text, realTs, undefined, timing);
@@ -1018,6 +1064,7 @@ export function useShiftSimulator() {
       return;
     }
     if (voiceTurns.current || !datasetRef.current) return;
+    setVoskNoSpeech(false);
     const bridge = wsBridgeRef.current;
     const server = assistantModeRef.current === 'ws';
     const engine = selectRecognitionEngine(recognitionMode, server,
@@ -1066,7 +1113,8 @@ export function useShiftSimulator() {
   }, [cancelSpeech, resetVoiceContext]);
 
   const leaveVoiceScreen = useCallback(() => {
-    if (!voiceTurns.current) return;
+    setVoskNoSpeech(false);
+    if (!voiceTurns.current && !capturedCommandRef.current) return;
     resetVoiceContext();
     cancelSpeech('left-voice-screen');
   }, [cancelSpeech, resetVoiceContext, voiceTurns]);
@@ -1114,24 +1162,18 @@ export function useShiftSimulator() {
     downloadLogCsv(transcript, dataset?.selectedShift.shift_id);
   }, [transcript, dataset]);
 
-  const dismissNotification = useCallback(() => {
-    const cur = activeNotifRef.current;
-    if (!cur) return;
-    setActiveNotification(null);
-    dispatchToAssistant({
-      type: 'notification_expired',
-      event_id: nextEventId('exp'),
-      ts: formatVirtualTs(currentMsRef.current),
-      order_id: cur.order_id,
-    });
-  }, [dispatchToAssistant, nextEventId, setActiveNotification]);
-
   const whisperPhase = whisperState?.phase;
   const selectedEngine = selectRecognitionEngine(recognitionMode, assistantMode === 'ws',
     Boolean(wsBridgeRef.current?.canStartVoiceAudio()),
     typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined', whisperFallbackRef.current);
   const canPrepare = selectedEngine === 'vosk' && (voiceStatus === 'idle' || voiceStatus === 'error');
   const listening = whisperState ? whisperPhase === 'recording' : isListening;
+  const processing = whisperState ? whisperPhase === 'waiting-transcript' : voiceStatus === 'processing';
+  const settingUp = whisperState ? whisperPhase === 'preparing' || whisperPhase === 'waiting-start' || whisperPhase === 'flushing'
+    : voiceStatus === 'preparing' || voiceStatus === 'requesting';
+  const noSpeech = whisperState ? whisperState.phase === 'error' && whisperState.noSpeech : voskNoSpeech;
+  const voiceActivity: VoiceActivity = listening ? 'listening' : processing ? 'processing'
+    : soundEnabled && playingReply ? 'reply' : noSpeech ? 'no-speech' : settingUp ? 'setup' : 'idle';
   const voiceControl: VoiceControl = whisperState ? {
     label: whisperPhase === 'recording' ? 'Остановить запись'
       : whisperPhase === 'preparing' || whisperPhase === 'waiting-start' || whisperPhase === 'flushing'
@@ -1185,8 +1227,11 @@ export function useShiftSimulator() {
     feedOrders: assistantMode === 'ws'
       ? feedOrders.map((order) => ({ ...order, recommended_price: recommendations[order.order_id] ?? null }))
       : feedOrders,
+    hasFeedSnapshot,
+    bidConfirmation,
     activeNotification,
     dismissNotification,
+    isNotificationCurrent,
 
     filters,
     passengerInCar,
@@ -1215,6 +1260,8 @@ export function useShiftSimulator() {
     disconnectWs,
 
     isListening: listening,
+    voiceActivity,
+    voiceReplyText: voiceActivity === 'reply' ? playingReply?.text : undefined,
     interimSpeech,
     voiceError: recognitionError,
     voiceControl,

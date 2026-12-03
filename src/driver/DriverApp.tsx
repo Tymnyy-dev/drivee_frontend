@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { BottomNav, type DriverView } from '../components/BottomNav';
 import { OrderDetailModal } from '../components/OrderDetailModal';
 import { PaymentLogPanel } from '../components/PaymentLogPanel';
@@ -8,11 +8,19 @@ import { SimulationControls } from '../demo/SimulationControls';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import { OrdersScreen } from './OrdersScreen';
 import { BuddeeScreen, getRecommendedIds } from './BuddeeScreen';
-import { BuddeeRecommendation } from './BuddeeRecommendation';
+import { BuddeeOrdersScreen } from './BuddeeOrdersScreen';
+import { BuddeeOrderDetails, BuddeeOrderOutcome, type BuddeeOrderResult } from './BuddeeOrderDetails';
 import { useServerReplay } from '../replay/useServerReplay';
 import type { FeedOrder } from '../replay/replayFeed';
+import type { LoadedShiftDataset } from '../types/dataset';
 
-type SelectedOrder = number | { orderId: string; runId: string };
+type SelectedOrder =
+  | { source: 'csv'; orderId: number; dataset: LoadedShiftDataset | null; fromBuddee: boolean; recommended: boolean; expiresAt?: number }
+  | { source: 'replay'; orderId: string; runId: string };
+
+type OrderOutcome = { status: BuddeeOrderResult; dataset: LoadedShiftDataset | null; mode: 'mock' | 'ws';
+  fromNotification?: boolean;
+  bid?: { commandId: string; orderId: number; amount: number } };
 
 export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   serverReplay: boolean;
@@ -22,32 +30,137 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   const sim = useSimulator();
   const replay = useServerReplay(serverReplay);
   const [view, setView] = useState<DriverView>('orders');
+  const [showBuddeeFeed, setShowBuddeeFeed] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>('transcript');
   const [selection, setSelection] = useState<SelectedOrder | null>(null);
+  const [outcome, setOutcome] = useState<OrderOutcome | null>(null);
   const runId = replay?.state?.runId;
-  const selectedOrder = !serverReplay && typeof selection === 'number'
-    ? sim.feedOrders.find(order => order.order_id === selection) : undefined;
-  const historicalOrder = selection && typeof selection === 'object' && selection.runId === runId
+  const activeNotification = serverReplay ? null : sim.activeNotification;
+  const notification = activeNotification && sim.currentMs < activeNotification.expiresAtMs ? activeNotification : null;
+  const [submittedNotification, setSubmittedNotification] = useState<typeof notification>(null);
+  const csvSelection = !serverReplay && selection?.source === 'csv' && selection.dataset === sim.dataset ? selection : null;
+  const liveOrder = csvSelection
+    ? sim.feedOrders.find(order => order.order_id === csvSelection.orderId) : undefined;
+  const matchingNotification = csvSelection && activeNotification?.order_id === csvSelection.orderId ? activeNotification : null;
+  const expired = csvSelection?.expiresAt !== undefined && (!matchingNotification || sim.currentMs >= csvSelection.expiresAt);
+  const selectedOrder = csvSelection && !matchingNotification && !expired &&
+    !(view === 'ai' && sim.decisionsByOrder[csvSelection.orderId])
+    ? liveOrder : undefined;
+  const historicalOrder = serverReplay && selection?.source === 'replay' && selection.runId === runId
     ? replay?.feed?.orders.find(order => order.order_id === selection.orderId) : undefined;
-  if (selection && typeof selection === 'object' && !historicalOrder) setSelection(null);
+  if (csvSelection?.fromBuddee && (!liveOrder || expired || (matchingNotification && !notification))) {
+    setSelection(null);
+    setOutcome({ status: 'unavailable', dataset: sim.dataset, mode: sim.assistantMode });
+  } else if (csvSelection?.fromBuddee && matchingNotification && csvSelection.expiresAt === undefined) {
+    setSelection({ ...csvSelection, expiresAt: matchingNotification.expiresAtMs });
+  } else if (selection && !selectedOrder && !historicalOrder && !(csvSelection?.fromBuddee && matchingNotification)) {
+    setSelection(null);
+  }
+
+  const currentOutcome = !serverReplay && outcome?.dataset === sim.dataset && outcome.mode === sim.assistantMode ? outcome : null;
+  if (outcome && (!currentOutcome || (!outcome.fromNotification && (view !== 'ai' || !showBuddeeFeed)))) setOutcome(null);
+  else if (currentOutcome?.bid && (currentOutcome.status === 'sent' || currentOutcome.status === 'unknown')) {
+    const bid = currentOutcome.bid;
+    const local = sim.decisionsByOrder[bid.orderId];
+    const confirmation = sim.bidConfirmation;
+    if (currentOutcome.mode === 'mock' && local?.decision === 'bid' && local.bid === bid.amount) {
+      setOutcome({ ...currentOutcome, status: 'mock-confirmed' });
+    } else if (currentOutcome.mode === 'ws' && confirmation?.commandId === bid.commandId &&
+      confirmation.orderId === bid.orderId && confirmation.amount === bid.amount) {
+      setOutcome({ ...currentOutcome, status: 'server-confirmed' });
+    } else if (currentOutcome.mode === 'ws' && currentOutcome.status === 'sent' && sim.wsStatus !== 'connected') {
+      setOutcome({ ...currentOutcome, status: 'unknown' });
+    }
+  }
+
+  // A command consumes the currently displayed target before React commits a new view.
+  const actionableSelection = useRef<SelectedOrder | null>(null);
+  const notificationAction = useRef<typeof notification>(null);
+  useLayoutEffect(() => {
+    actionableSelection.current = selectedOrder && !notification ? selection : null;
+    return () => { actionableSelection.current = null; };
+  }, [selectedOrder, notification, selection]);
+  useLayoutEffect(() => {
+    notificationAction.current = notification;
+    return () => { notificationAction.current = null; };
+  }, [notification]);
+
+  function closeDetails() {
+    actionableSelection.current = null;
+    setSelection(null);
+  }
+
+  function sendOrderAction(text: string) {
+    if (!selectedOrder || !selection || actionableSelection.current !== selection) return;
+    closeDetails();
+    sim.sendDriverText(text, undefined, selectedOrder.order_id);
+  }
+
+  function submitBid(amount: number, orderId: number, fromNotification = false) {
+    const submission = sim.sendDriverText(`ставь ${amount}`, undefined, orderId);
+    setOutcome({ dataset: sim.dataset, mode: sim.assistantMode,
+      fromNotification,
+      status: submission?.sent ? 'sent' : 'unknown',
+      bid: submission && { commandId: submission.commandId, orderId, amount } });
+  }
+
+  function sendBid(amount: number) {
+    if (!selectedOrder || !selection || actionableSelection.current !== selection) return;
+    closeDetails();
+    submitBid(amount, selectedOrder.order_id);
+  }
+
+  const voiceBusy = sim.voiceActivity === 'processing' || sim.voiceActivity === 'setup';
+  function sendNotificationAction(text: string) {
+    if (!notification || voiceBusy || notificationAction.current !== notification || !sim.isNotificationCurrent(notification)) return;
+    notificationAction.current = null;
+    setSubmittedNotification(notification);
+    sim.leaveVoiceScreen();
+    const bid = /^ставь (\d+)$/.exec(text);
+    if (bid) {
+      submitBid(Number(bid[1]), notification.order_id, true);
+      sim.dismissNotification(notification);
+    } else sim.sendDriverText(text, undefined, notification.order_id);
+  }
+
+  function dismissNotification() {
+    if (!notification || !sim.isNotificationCurrent(notification)) return;
+    notificationAction.current = null;
+    sim.dismissNotification(notification);
+  }
 
   function selectOrder(order: FeedOrder) {
     if (typeof order.order_id === 'string') {
-      if (runId) setSelection({ orderId: order.order_id, runId });
-    } else if (!serverReplay) {
-      setSelection(order.order_id);
+      if (serverReplay && runId) setSelection({ source: 'replay', orderId: order.order_id, runId });
+    } else if (!serverReplay && order.order_id !== activeNotification?.order_id) {
+      setOutcome(null);
+      setSelection({ source: 'csv', orderId: order.order_id, dataset: sim.dataset, fromBuddee: view === 'ai' && showBuddeeFeed,
+        recommended: recommendedIds.has(order.order_id) });
     }
   }
-  const notification = sim.activeNotification;
+
+  function selectView(next: DriverView) {
+    if (next === view) {
+      closeDetails();
+      return;
+    }
+    if (view === 'ai' && !showBuddeeFeed) sim.leaveVoiceScreen();
+    closeDetails();
+    setOutcome(null);
+    setShowBuddeeFeed(false);
+    setView(next);
+  }
+
   const recommendedIds = getRecommendedIds(sim);
-  const demoNotification = sim.assistantMode === 'mock' && notification?.order && !sim.decisionsByOrder[notification.order_id]
-    ? notification : null;
-  const selectedRecommendation = selectedOrder && view === 'ai' && recommendedIds.has(selectedOrder.order_id)
+  const buddeeOrders = serverReplay ? [] : sim.feedOrders.filter(order => !sim.decisionsByOrder[order.order_id]);
+  const demoNotification = Boolean(sim.assistantMode === 'mock' && notification?.order && !sim.decisionsByOrder[notification.order_id]);
+  const selectedRecommendation = selectedOrder && csvSelection?.fromBuddee && csvSelection.recommended
     && !sim.decisionsByOrder[selectedOrder.order_id] ? selectedOrder : null;
 
+  const notificationScreen = Boolean(notification || currentOutcome?.fromNotification);
   return (
-    <main className="driver-app">
-      <div className="driver-content">
+    <main className={`driver-app${notificationScreen ? ' driver-app--notification' : ''}`}>
+      <div className="driver-content" inert={Boolean(notification || selectedRecommendation || currentOutcome)}>
         {(view === 'orders' || view === 'priority') && (
           <OrdersScreen panelOpen={panelOpen} onTogglePanel={onTogglePanel}
             recommendedIds={recommendedIds} serverReplay={serverReplay}
@@ -57,12 +170,21 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
           <PaymentLogPanel dataset={sim.dataset} decisionsByOrder={sim.decisionsByOrder}
             logCount={sim.logEntries.length} onExportLog={sim.exportLogCsv} mobileHidden={false} />
         ) : <p className="driver-message">Смена не загружена</p>)}
-        {view === 'ai' && (
-          <BuddeeScreen replay={replay} onBack={() => {
-            sim.leaveVoiceScreen();
-            setView('orders');
-          }} onSetup={onTogglePanel}
-            onSelectOrder={selectOrder} history={
+        {view === 'ai' && (showBuddeeFeed ? (
+          <BuddeeOrdersScreen orders={buddeeOrders}
+            recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} serverReplay={serverReplay}
+            hasFeedSnapshot={sim.hasFeedSnapshot} onShift={sim.shiftPhase === 'active'} onOrders={() => selectView('orders')}
+            demo={sim.assistantMode === 'mock'} onSelectOrder={selectOrder} onBack={() => {
+              closeDetails();
+              setShowBuddeeFeed(false);
+            }} />
+        ) : (
+          <BuddeeScreen replay={replay} hasOrders={buddeeOrders.length > 0} onBack={() => selectView('orders')} onSetup={onTogglePanel}
+            onOpenFeed={() => {
+              sim.leaveVoiceScreen();
+              closeDetails();
+              setShowBuddeeFeed(true);
+            }} history={
           <RightPanel activeTab={rightTab} onChangeTab={setRightTab}
             transcript={sim.transcript} skippedOrders={sim.skippedOrders} filters={sim.filters}
             onUpdateFilters={sim.updateFilters}
@@ -76,34 +198,25 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
             onSendText={sim.sendDriverText} onTogglePassenger={sim.togglePassenger}
             onToggleSound={() => sim.setSoundEnabled((enabled) => !enabled)}
             mobileHidden={false} />} />
-        )}
+        ))}
       </div>
-      <BottomNav activeView={view} isListening={sim.isListening} onSelectView={(next) => {
-        if (view === 'ai' && next !== 'ai') sim.leaveVoiceScreen();
-        setSelection(null);
-        setView(next);
-      }} />
-      {demoNotification?.order && <BuddeeRecommendation key={`notification-${demoNotification.order_id}-${demoNotification.sentTsMs}`}
-        order={{ ...demoNotification.order, passenger_price: demoNotification.price, recommended_price: null, pickup_m: demoNotification.pickup_m }}
-        demo countdown={{ remainingMs: Math.max(0, demoNotification.expiresAtMs - sim.currentMs), totalMs: demoNotification.ttlSeconds * 1000 }}
-        onClose={sim.dismissNotification} onCommand={(text) => sim.sendDriverText(text, undefined, demoNotification.order_id)} />}
-      {notification && !demoNotification && <SmartNotificationOverlay notification={notification} currentMs={sim.currentMs}
-        onAction={(text) => sim.sendDriverText(text, undefined, notification.order_id)}
-        onDismiss={sim.dismissNotification} />}
-      {!notification && selectedRecommendation && <BuddeeRecommendation key={selectedRecommendation.order_id}
-        order={selectedRecommendation} demo={sim.assistantMode === 'mock'} onClose={() => setSelection(null)}
-        onCommand={(text) => {
-          sim.sendDriverText(text, undefined, selectedRecommendation.order_id);
-          setSelection(null);
-        }} />}
-      {historicalOrder && <OrderDetailModal order={historicalOrder} onClose={() => setSelection(null)} />}
+      <BottomNav activeView={view} isListening={sim.isListening} onSelectView={selectView} />
+      {notification && <SmartNotificationOverlay key={notification.presentationId ?? notification.eventId ?? notification.order_id}
+        notification={notification} currentMs={sim.currentMs} demo={demoNotification} voiceBusy={voiceBusy}
+        actionSubmitted={notification === submittedNotification} onAction={sendNotificationAction} onDismiss={dismissNotification} />}
+      {!notification && selectedRecommendation && <BuddeeOrderDetails key={selectedRecommendation.order_id}
+        order={selectedRecommendation} onClose={closeDetails} onBid={sendBid} onAction={sendOrderAction} />}
+      {!notification && currentOutcome && <BuddeeOrderOutcome result={currentOutcome.status} onShift={sim.shiftPhase === 'active'}
+        closeLabel={currentOutcome.fromNotification ? 'Вернуться' : undefined}
+        onClose={() => setOutcome(null)} />}
+      {historicalOrder && <OrderDetailModal order={historicalOrder} onClose={closeDetails} />}
       {!notification && selectedOrder && !selectedRecommendation && <OrderDetailModal order={selectedOrder}
-        onClose={() => setSelection(null)} actions={{
-          accept: () => sim.sendDriverText('бери', undefined, selectedOrder.order_id),
-          bid: (bid) => sim.sendDriverText(`ставь ${bid}`, undefined, selectedOrder.order_id),
-          skip: () => sim.sendDriverText('пропусти', undefined, selectedOrder.order_id),
+        onClose={closeDetails} actions={{
+          accept: () => sendOrderAction('бери'),
+          bid: (bid) => sendOrderAction(`ставь ${bid}`),
+          skip: () => sendOrderAction('пропусти'),
         }} />}
-      {panelOpen && <section className="driver-simulation" role="dialog" aria-modal="true"
+      {panelOpen && <section className="driver-simulation" role="dialog" aria-modal="true" inert={notificationScreen}
         aria-label="Управление симуляцией" onKeyDown={(event) => {
           if (event.key === 'Escape') onTogglePanel();
         }}>

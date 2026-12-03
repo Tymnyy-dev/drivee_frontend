@@ -1,85 +1,71 @@
-import { BellRing, X } from 'lucide-react';
-import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
+import { useState } from 'react';
+import { X } from 'lucide-react';
+import { formatDistanceMeters } from '../core/time';
+import { isValidOrderBid } from '../driver/orderBid';
 import type { ActiveNotification } from '../types/simulator';
 
-interface SmartNotificationOverlayProps {
+type Action = 'accept' | 'bid' | 'skip';
+
+export function SmartNotificationOverlay({ notification, currentMs, demo, actionSubmitted, voiceBusy, onAction, onDismiss }: {
   notification: ActiveNotification;
   currentMs: number;
-  onAction: (commandText: string) => void;
+  demo: boolean;
+  actionSubmitted: boolean;
+  voiceBusy: boolean;
+  onAction: (command: string) => void;
   onDismiss: () => void;
-}
+}) {
+  const [action, setAction] = useState<Action | null>(null);
+  const [bid, setBid] = useState(String(notification.price ?? ''));
+  const { order, price } = notification;
+  const remaining = Math.max(0, notification.expiresAtMs - currentMs);
+  const disabled = !remaining || actionSubmitted || voiceBusy;
 
-export function SmartNotificationOverlay({
-  notification,
-  currentMs,
-  onAction,
-  onDismiss,
-}: SmartNotificationOverlayProps) {
-  const remainingMs = Math.max(0, notification.expiresAtMs - currentMs);
-  const totalMs = Math.max(1000, notification.ttlSeconds * 1000);
-  const pct = Math.min(100, Math.max(0, (remainingMs / totalMs) * 100));
-  const secondsLeft = Math.ceil(remainingMs / 1000);
+  function choose(next: Action) {
+    if (disabled) return;
+    if (!demo && next !== 'bid') onAction(next === 'accept' ? 'бери' : 'пропусти');
+    else setAction(next);
+  }
 
-  return (
-    <div className="notif-overlay" role="alertdialog" aria-label="Смарт-уведомление">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <BellRing size={18} style={{ color: 'var(--accent)' }} />
-          <strong>Смарт-заказ #{notification.order_id} · Волна {notification.wave}</strong>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="badge badge-warn">{secondsLeft} с</span>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            onClick={onDismiss}
-            aria-label="Скрыть уведомление"
-          >
-            <X size={16} />
-          </button>
-        </div>
+  return <section className="buddee-screen buddee-overlay buddee-smart-order" role="alertdialog" aria-modal="true"
+    aria-label="Смарт-уведомление" onKeyDown={event => { if (event.key === 'Escape') onDismiss(); }}>
+    <header className="buddee-toolbar buddee-smart-header">
+      <h1>Рекомендованный заказ</h1>
+      <button className="buddee-icon" type="button" aria-label="Скрыть уведомление" onClick={onDismiss} autoFocus><X size={20} /></button>
+    </header>
+    <div className="buddee-body">
+      <div className="buddee-route buddee-smart-route">
+        <div><small>Откуда · подача {formatDistanceMeters(notification.pickup_m)}</small>
+          <span>{order?.from_zone == null ? 'Зона не указана' : `Зона ${order.from_zone}`}</span></div>
+        <div><small>Куда</small><span>{order?.to_zone == null ? 'Зона не указана' : `Зона ${order.to_zone}`}</span></div>
       </div>
-
-      <div className="notif-progress-track">
-        <div className="notif-progress-fill" style={{ width: `${pct}%` }} />
+      <div className="buddee-price buddee-smart-price">
+        <strong>{price == null ? '—' : `${price} ₽`}</strong>
+        {demo && <span>Демо</span>}
       </div>
-
-      <div className="zakaz-route-bubbles">
-        <div className="route-bubble-blue">
-          Подача {formatDistanceMeters(notification.pickup_m)}
-        </div>
-        {notification.order && (
-          <div className="route-bubble-green">
-            {formatDurationSeconds(notification.order.trip_duration_s)} ·{' '}
-            {formatDistanceMeters(notification.order.trip_distance_m)}
-          </div>
-        )}
-      </div>
-
-      {notification.order && (
-        <div className="feed-to">
-          Зона {notification.order.from_zone ?? '?'} → Зона {notification.order.to_zone ?? '?'}
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-        <button
-          type="button"
-          className="btn btn-primary"
-          style={{ padding: '12px 14px', fontSize: 15 }}
-          onClick={() => onAction('бери')}
-        >
-          {notification.price == null ? 'Принять' : `Принять за ${notification.price} ₽`}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary-dark"
-          onClick={() => onAction('пропусти')}
-        >
-          Закрыть
-        </button>
-      </div>
+      {voiceBusy && <p role="status">Дождитесь завершения голосовой команды.</p>}
+      {actionSubmitted && <p role="status">Повторная отправка заблокирована. Проверьте статус заказа.</p>}
+      {!action ? <div className="buddee-actions buddee-smart-actions">
+        <button type="button" className="buddee-secondary" disabled={disabled || (demo && price == null)}
+          onClick={() => choose('accept')}>{price == null ? 'Принять' : `Принять за ${price} ₽`}</button>
+        {demo && <button type="button" className="buddee-secondary" disabled={disabled}
+          onClick={() => choose('bid')}>Предложить свою цену</button>}
+        <button type="button" className="buddee-secondary" disabled={disabled} onClick={() => choose('skip')}>Пропустить</button>
+      </div> : <form className="buddee-confirm" onSubmit={event => {
+        event.preventDefault();
+        if (disabled || (action === 'bid' && !isValidOrderBid(bid))) return;
+        onAction(action === 'bid' ? `ставь ${Number(bid)}` : action === 'accept' ? 'бери' : 'пропусти');
+      }}>
+        {action === 'bid' ? <label>Ваша ставка, ₽<input className="text-input" inputMode="numeric"
+          value={bid} onChange={event => setBid(event.target.value)} /></label>
+          : <p>{action === 'accept' ? `Принять за ${price} ₽?` : 'Пропустить заказ?'}</p>}
+        <button type="submit" className="buddee-primary" disabled={disabled || (action === 'bid' && !isValidOrderBid(bid))}>Подтвердить</button>
+        <button type="button" className="buddee-link" onClick={() => setAction(null)}>Отмена</button>
+      </form>}
     </div>
-  );
+    <footer className="buddee-countdown">
+      <div><span>До возврата</span><span>{Math.ceil(remaining / 1000)} сек</span></div>
+      <progress aria-label="Оставшееся время" max={notification.ttlSeconds * 1000} value={remaining} />
+    </footer>
+  </section>;
 }

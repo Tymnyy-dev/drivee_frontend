@@ -9,7 +9,7 @@ import { prepareOpusMicrophone, type OpusMicrophone } from './opusMicrophone';
 export type WhisperAudioState =
   | { phase: 'idle' | 'preparing' | 'waiting-start' | 'recording' | 'flushing' | 'waiting-transcript' | 'cancelled' }
   | { phase: 'transcribed'; transcript: AudioTranscript; ts: string }
-  | { phase: 'error'; message: string; offerVosk?: boolean }
+  | { phase: 'error'; message: string; offerVosk?: boolean; noSpeech?: true }
   | { phase: 'unconfirmed'; message: string };
 
 interface WhisperAudioOptions {
@@ -187,7 +187,8 @@ export class WhisperAudioSession {
       const audioError = typeof code === 'string' && Object.hasOwn(audioErrors, code)
         ? audioErrors[code as keyof typeof audioErrors] : undefined;
       if (this.state.phase === 'waiting-transcript' && reply.id === this.endId && audioError) {
-        this.end({ phase: 'error', message: audioError });
+        this.end(code === 'audio_empty' ? { phase: 'error', message: audioError, noSpeech: true }
+          : { phase: 'error', message: audioError });
         return true;
       }
       if (this.afterEnd() && reply.id === this.endId) {

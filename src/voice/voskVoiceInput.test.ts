@@ -70,17 +70,32 @@ function setup() {
   const onError = vi.fn();
   const onInterimText = vi.fn();
   const onFinalText = vi.fn();
-  const input = new VoskVoiceInput({ onStatus, onError, onInterimText, onFinalText });
+  const onNoSpeech = vi.fn();
+  const input = new VoskVoiceInput({ onStatus, onError, onInterimText, onFinalText, onNoSpeech });
   const prepare = async (success = true) => {
     const pending = input.prepare();
     await vi.waitFor(() => expect(mocks.modelEvents.has('load')).toBe(true));
     mocks.modelEvents.get('load')?.({ event: 'load', result: success });
     await pending;
   };
-  return { input, prepare, onStatus, onError, onInterimText, onFinalText };
+  return { input, prepare, onStatus, onError, onInterimText, onFinalText, onNoSpeech };
 }
 
 describe('VoskVoiceInput with simulated browser and recognizer', () => {
+  it('reports a confirmed empty final once without dispatching text', async () => {
+    const test = setup();
+    await test.prepare();
+    await test.input.start();
+    const recognizer = mocks.recognizers.at(-1)!;
+    recognizer.emit('');
+    expect(test.onNoSpeech).not.toHaveBeenCalled();
+    test.input.stop();
+    recognizer.emit('   ');
+    recognizer.emit('');
+    expect(test.onNoSpeech).toHaveBeenCalledOnce();
+    expect(test.onFinalText).not.toHaveBeenCalled();
+    test.input.dispose();
+  });
   it('prepares one model and opens a recognizer on demand', async () => {
     const { input, prepare, onStatus } = setup();
     await prepare();

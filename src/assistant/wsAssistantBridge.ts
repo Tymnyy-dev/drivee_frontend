@@ -135,7 +135,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     this.recentAssistantMessages.clear();
   }
 
-  onEvent(event: AssistantBusEvent, api: AssistantApi): void {
+  onEvent(event: AssistantBusEvent, api: AssistantApi): true | undefined {
     this.api = api;
     if (event.type === 'order_added' || event.type === 'order_removed') return;
     if (event.type === 'driver_utterance' && (!this.shift || !this.isConnected())) {
@@ -191,6 +191,7 @@ export class WsAssistantBridge implements AssistantPlugin {
         this.transport.send(serialized);
         if (event.type === 'driver_utterance') {
           performance.mark('buddee.voice.ws-sent', { detail: { commandId: event.event_id } });
+          return true;
         }
       } catch {
         if (event.type === 'driver_utterance') {
@@ -243,6 +244,10 @@ export class WsAssistantBridge implements AssistantPlugin {
         break;
       case 'state_sync': {
         const { driver_decision, filters, passenger_in_car } = msg.payload;
+        if (!audio && driver_decision?.decision === 'bid' && driver_decision.bid != null && msg.reply_to_event_id) {
+          api.onBidConfirmed?.({ commandId: msg.reply_to_event_id.slice(`${this.shiftGeneration}:`.length),
+            orderId: driver_decision.order_id, amount: driver_decision.bid });
+        }
         const skip = driver_decision?.decision === 'skip' && !this.skippedOrderIds.has(driver_decision.order_id)
           ? driver_decision : undefined;
         if (skip) {

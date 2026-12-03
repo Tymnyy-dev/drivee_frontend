@@ -84,6 +84,25 @@ it('holds a queued response until its source actually ends', async () => {
   output.dispose();
 });
 
+it.each(['ended', 'cancelled'])('reports audio output only from the meter until the source is %s', async end => {
+  const output = create();
+  await prepare(output);
+  const playback = vi.fn();
+  const work = output.speak('Ответ', { onPlaybackChange: playback });
+  await Promise.resolve();
+  engine.answer({ samples: samples(), sampleRate: 16000 });
+  await Promise.resolve();
+  expect(source.start).toHaveBeenCalledOnce();
+  expect(playback).not.toHaveBeenCalled();
+  meter.port.onmessage?.({ data: { contextTime: 1, firstFrame: 1 } });
+  await work;
+  expect(playback.mock.calls).toEqual([[true]]);
+  if (end === 'ended') source.onended?.();
+  else output.cancel();
+  expect(playback.mock.calls).toEqual([[true], [false]]);
+  output.dispose();
+});
+
 it('keeps a replacement out of the worker queue until cancelled inference settles', async () => {
   const output = create();
   await prepare(output);

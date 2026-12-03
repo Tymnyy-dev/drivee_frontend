@@ -1,5 +1,6 @@
 export type RecognitionMode = 'auto' | 'whisper' | 'vosk';
 export type RecognitionEngine = 'whisper' | 'vosk';
+export type VoiceActivity = 'idle' | 'setup' | 'listening' | 'processing' | 'reply' | 'no-speech';
 
 export interface VoiceControl {
   label: string;

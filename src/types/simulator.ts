@@ -33,6 +33,7 @@ export type TimelineEvent =
     };
 
 export interface ActiveNotification {
+  presentationId?: number;
   eventId?: string;
   receivedAt?: number;
   order_id: number;
@@ -167,6 +168,7 @@ export interface AssistantSayInput {
 }
 
 export interface AssistantApi {
+  onBidConfirmed?: (confirmation: { commandId: string; orderId: number; amount: number }) => void;
   setSoundEnabled?: (enabled: boolean) => void;
   say: (input: AssistantSayInput) => void;
   log: (entry: LogEntry) => void;
