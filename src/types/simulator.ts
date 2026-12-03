@@ -40,7 +40,7 @@ export interface ActiveNotification {
   driver_zone: number | null;
   price: number | null;
   pickup_m: number;
-  wave: number;
+  wave: number | null;
   sentTs: string;
   sentTsMs: number;
   expiresAtMs: number;
@@ -102,7 +102,7 @@ export type AssistantBusEvent =
       event_id: string;
       ts: string;
       driver_zone: number | null;
-      radius_m: number;
+      radius_m: number | null;
       orders: OrderSnapshot[];
       added_order_ids: number[];
       removed_order_ids: number[];
@@ -127,7 +127,7 @@ export type AssistantBusEvent =
       driver_zone: number | null;
       price: number | null;
       pickup_m: number;
-      wave: number;
+      wave: number | null;
       ttl_s: number;
       order: OrderSnapshot | null;
     }

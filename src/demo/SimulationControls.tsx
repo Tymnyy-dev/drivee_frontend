@@ -29,7 +29,9 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
   return (
     <div className="demo-control-stack">
       <section>
-        <p>{serverReplay ? 'Серверный прогон' : 'Локальная CSV-демонстрация'}</p>
+        <p>{serverReplay ? 'Серверный прогон' : sim.contest ? 'Конкурсный режим CSV · 1×' : 'Локальная CSV-демонстрация'}</p>
+        {!serverReplay && !sim.contest && <a href="?replay=csv&semifinal=1">Открыть конкурсный режим</a>}
+        {!serverReplay && sim.contest && !sim.isPlaying && <a href="?replay=csv">Открыть обычный CSV-режим</a>}
         <a href={otherMode.href}>{serverReplay ? 'Открыть CSV-демо' : 'Открыть серверный прогон'}</a>
       </section>
       {!serverReplay && <>
@@ -37,7 +39,7 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
         <h2>Смена</h2>
         <label className="demo-field">
           Файлы CSV
-          <input type="file" multiple accept=".csv,text/csv" disabled={sim.isLoading}
+          <input type="file" multiple accept=".csv,text/csv" disabled={sim.isLoading || (sim.contest && sim.isPlaying)}
             onChange={({ currentTarget }) => {
               const next = Array.from(currentTarget.files ?? []);
               if (!next.length) return;
@@ -45,7 +47,8 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
               currentTarget.value = '';
             }} />
         </label>
-        <button className="btn" disabled={sim.isLoading} onClick={() => void sim.loadSampleShift()}>
+        <p>Для финальной смены выберите ленту, уведомления, заказы и zone_distances.csv.</p>
+        <button className="btn" disabled={sim.isLoading || (sim.contest && sim.isPlaying)} onClick={() => void sim.loadSampleShift()}>
           Открыть демо-смену
         </button>
         {sim.isLoading && <p role="status">Загрузка смены…</p>}
@@ -64,11 +67,16 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
       </section>
       <section>
         <h2>Воспроизведение</h2>
-        {sim.endedEarly && <p>Смена завершена досрочно. Загрузите смену для нового запуска.</p>}
+        {sim.endedEarly && <p>{sim.contest ? 'Прогон остановлен. Новый запуск начнётся с начала.' :
+          'Смена завершена досрочно. Загрузите смену для нового запуска.'}</p>}
         <time className="demo-clock">{timeline ? formatVirtualTs(sim.currentMs).slice(11) : '—:—:—'}</time>
         <input className="demo-progress" type="range" aria-label="Перемотка смены"
-          disabled={!timeline || sim.endedEarly} min={timeline?.startMs ?? 0} max={timeline?.endMs ?? 0} step="any"
+          disabled={sim.contest || !timeline || sim.endedEarly} min={timeline?.startMs ?? 0} max={timeline?.endMs ?? 0} step="any"
           value={sim.currentMs} onChange={(event) => sim.seekTo(Number(event.target.value))} />
+        {sim.contest ? <div className="demo-button-row">
+          <button className="btn btn-primary" disabled={!timeline || sim.isLoading || sim.isPlaying} onClick={sim.play}>Старт</button>
+          <button className="btn" disabled={!sim.isPlaying} onClick={sim.stopSemifinal}>Аварийная остановка</button>
+        </div> : <>
         <div className="demo-button-row">
           <button className="btn btn-primary" disabled={!timeline || sim.endedEarly} onClick={sim.isPlaying ? sim.pause : sim.play}>
             {sim.isPlaying ? 'Пауза' : 'Старт'}
@@ -81,13 +89,15 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
           {speeds.map((speed) => <button className="btn" key={speed} aria-pressed={sim.speed === speed}
             onClick={() => sim.setSpeed(speed)}>{speed}×</button>)}
         </div>
+        </>}
       </section>
       </>}
       <section>
         <h2>Buddee</h2>
         <label className="demo-field">
           Режим
-          <select value={sim.assistantMode} onChange={(event) => sim.setAssistantMode(event.target.value as AssistantMode)}>
+          <select value={sim.assistantMode} disabled={sim.contest && sim.isPlaying}
+            onChange={(event) => sim.setAssistantMode(event.target.value as AssistantMode)}>
             <option value="mock">Локальный</option>
             <option value="ws">WebSocket</option>
           </select>
@@ -103,11 +113,11 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
         {sim.assistantMode === 'ws' && <>
           <p>{DEFAULT_WS_URL}</p>
           <label className="demo-field">ID водителя
-            <input autoComplete="off" value={sim.wsCredentials.driverId}
+            <input autoComplete="off" value={sim.wsCredentials.driverId} disabled={sim.contest && sim.isPlaying}
               onChange={event => sim.editWsCredentials('driverId', event.target.value)} />
           </label>
           <label className="demo-field">Токен водителя
-            <input type="password" autoComplete="off" spellCheck={false} value={sim.wsCredentials.token}
+            <input type="password" autoComplete="off" spellCheck={false} value={sim.wsCredentials.token} disabled={sim.contest && sim.isPlaying}
               onChange={event => sim.editWsCredentials('token', event.target.value)} />
           </label>
           <p role="status">WebSocket · {sim.wsConfigured ? socketLabels[sim.wsStatus] : 'Не настроено'}</p>
@@ -117,7 +127,7 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
           {sim.wsError && <p role="alert">{sim.wsError}</p>}
         </>}
         <label className="demo-field">Показ уведомления, сек
-          <input type="number" min={2} max={30} value={sim.ttlSeconds}
+          <input type="number" min={2} max={30} value={sim.ttlSeconds} disabled={sim.contest}
             onChange={(event) => sim.setTtlSeconds(Math.max(2, Math.min(30, Number(event.target.value) || 6)))} />
         </label>
       </section>

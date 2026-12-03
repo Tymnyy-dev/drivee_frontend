@@ -53,8 +53,9 @@ export function CsvLoaderView({
             Перетащите CSV-файлы смены сюда
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
-            Обязательно: <code>shifts.csv</code>, <code>feed_snapshots.csv</code>,{' '}
-            <code>smart_notifications.csv</code>, <code>orders.csv</code>
+            Выберите <code>feed_snapshots.csv</code>, <code>smart_notifications.csv</code>,{' '}
+            <code>orders.csv</code> и <code>zone_distances.csv</code> для финальной смены
+            или <code>shifts.csv</code> для прежнего формата.
           </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button

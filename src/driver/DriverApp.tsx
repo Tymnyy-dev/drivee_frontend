@@ -35,6 +35,10 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   const [rightTab, setRightTab] = useState<RightTab>('transcript');
   const [selection, setSelection] = useState<SelectedOrder | null>(null);
   const [outcome, setOutcome] = useState<OrderOutcome | null>(null);
+  useLayoutEffect(() => {
+    setSelection(null);
+    setOutcome(null);
+  }, [sim.runId]);
   const runId = replay?.state?.runId;
   const activeNotification = serverReplay ? null : sim.activeNotification;
   const notification = activeNotification && sim.currentMs < activeNotification.expiresAtMs ? activeNotification : null;
@@ -114,7 +118,8 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
 
   const voiceBusy = sim.voiceActivity === 'processing' || sim.voiceActivity === 'setup';
   function sendNotificationAction(text: string) {
-    if (!notification || voiceBusy || notificationAction.current !== notification || !sim.isNotificationCurrent(notification)) return;
+    if (!notification || voiceBusy || notificationAction.current !== notification || !sim.isNotificationCurrent(notification) ||
+        (sim.contest && sim.decisionsByOrder[notification.order_id])) return;
     notificationAction.current = null;
     setSubmittedNotification(notification);
     sim.leaveVoiceScreen();
@@ -154,7 +159,8 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   }
 
   const recommendedIds = getRecommendedIds(sim);
-  const buddeeOrders = serverReplay ? [] : sim.feedOrders.filter(order => !sim.decisionsByOrder[order.order_id]);
+  const buddeeOrders = serverReplay ? [] : sim.contest ? sim.feedOrders
+    : sim.feedOrders.filter(order => !sim.decisionsByOrder[order.order_id]);
   const demoNotification = Boolean(sim.assistantMode === 'mock' && notification?.order && !sim.decisionsByOrder[notification.order_id]);
   const selectedRecommendation = selectedOrder && csvSelection?.fromBuddee && csvSelection.recommended
     && !sim.decisionsByOrder[selectedOrder.order_id] ? selectedOrder : null;
@@ -175,7 +181,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
         ) : <p className="driver-message">Смена не загружена</p>)}
         {view === 'ai' && (showBuddeeFeed ? (
           <BuddeeOrdersScreen orders={buddeeOrders}
-            recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} serverReplay={serverReplay}
+            recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} serverReplay={serverReplay} preserveOrder={sim.contest}
             hasFeedSnapshot={sim.hasFeedSnapshot} onShift={sim.shiftPhase === 'active'} driverZone={sim.driverZone}
             onOrders={() => selectView('orders')}
             demo={sim.assistantMode === 'mock'} onSelectOrder={selectOrder} onBack={() => {
@@ -208,7 +214,9 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
       <BottomNav activeView={view} isListening={sim.isListening} onSelectView={selectView} />
       {notification && <SmartNotificationOverlay key={notification.presentationId ?? notification.eventId ?? notification.order_id}
         notification={notification} currentMs={sim.currentMs} demo={demoNotification} voiceBusy={voiceBusy}
-        actionSubmitted={notification === submittedNotification} onAction={sendNotificationAction} onDismiss={dismissNotification} />}
+        actionSubmitted={notification === submittedNotification || (sim.contest && Boolean(sim.decisionsByOrder[notification.order_id]))}
+        onAction={sendNotificationAction} onDismiss={sim.contest ? undefined : dismissNotification}
+        onEmergencyStop={sim.contest ? sim.stopSemifinal : undefined} />}
       {!notification && selectedRecommendation && <BuddeeOrderDetails key={selectedRecommendation.order_id}
         order={selectedRecommendation} onClose={closeDetails} onBid={sendBid} onAction={sendOrderAction} />}
       {!notification && currentOutcome && <BuddeeOrderOutcome result={currentOutcome.status} onShift={sim.shiftPhase === 'active'}

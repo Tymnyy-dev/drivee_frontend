@@ -6,7 +6,7 @@ import type { OrderSnapshot } from '../types/ws';
 import { BuddeeDirectionScreen } from './BuddeeDirectionScreen';
 
 export function BuddeeOrdersScreen({
-  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, driverZone = null,
+  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, driverZone = null, preserveOrder = false,
   onBack, onOrders, onSelectOrder,
 }: {
   orders: readonly OrderSnapshot[];
@@ -16,6 +16,7 @@ export function BuddeeOrdersScreen({
   hasFeedSnapshot: boolean;
   onShift: boolean;
   demo: boolean;
+  preserveOrder?: boolean;
   driverZone?: number | null;
   onBack: () => void;
   onOrders: () => void;
@@ -25,12 +26,12 @@ export function BuddeeOrdersScreen({
   const [showDirection, setShowDirection] = useState(false);
   const canShowDirection = !serverReplay && onShift;
   if (showDirection && !canShowDirection) setShowDirection(false);
-  const recommended = serverReplay ? [] : orders.filter(order => recommendedIds.has(order.order_id));
+  const recommended = serverReplay || preserveOrder ? [] : orders.filter(order => recommendedIds.has(order.order_id));
   const others: readonly FeedOrder[] = serverReplay ? historicalFeed?.orders ?? []
-    : orders.filter(order => !recommendedIds.has(order.order_id));
+    : preserveOrder ? orders : orders.filter(order => !recommendedIds.has(order.order_id));
   const hasSnapshot = serverReplay ? historicalFeed !== null : hasFeedSnapshot;
   const empty = hasSnapshot && !recommended.length && !others.length;
-  const noRecommendations = !serverReplay && hasSnapshot && !recommended.length && others.length > 0;
+  const noRecommendations = !serverReplay && !preserveOrder && hasSnapshot && !recommended.length && others.length > 0;
   const showSearch = noRecommendations && !showOtherOrders;
   const showStatus = !hasSnapshot || empty || showSearch;
 
@@ -38,7 +39,8 @@ export function BuddeeOrdersScreen({
     return <BuddeeDirectionScreen driverZone={driverZone} onBack={() => setShowDirection(false)} />;
   }
 
-  const renderOrders = (items: readonly FeedOrder[], highlighted: boolean, offset = 0) => items.map((order, index) => {
+  const renderOrders = (items: readonly FeedOrder[], groupHighlighted: boolean, offset = 0) => items.map((order, index) => {
+    const highlighted = groupHighlighted || (preserveOrder && typeof order.order_id === 'number' && recommendedIds.has(order.order_id));
     const price = highlighted ? order.recommended_price ?? order.passenger_price : order.passenger_price;
     return <button key={order.order_id} type="button" className={`buddee-queue-order${highlighted ? ' highlighted' : ''}`}
       aria-label={`Заказ #${order.order_id}`} onClick={() => onSelectOrder(order)}>
@@ -77,8 +79,8 @@ export function BuddeeOrdersScreen({
         {recommended.length > 0 && <section aria-label="Рекомендуемые заказы" className="buddee-orders-recommended">
           <h2>Рекомендую</h2>{renderOrders(recommended, true)}
         </section>}
-        {others.length > 0 && <section aria-label={serverReplay ? 'Историческая лента заказов' : 'Другие заказы'}>
-          <h2>{serverReplay ? `Исторические заказы (${others.length})` : 'Другие заказы'}</h2>
+        {others.length > 0 && <section aria-label={serverReplay ? 'Историческая лента заказов' : preserveOrder ? 'Заказы в снимке' : 'Другие заказы'}>
+          {!preserveOrder && <h2>{serverReplay ? `Исторические заказы (${others.length})` : 'Другие заказы'}</h2>}
           {renderOrders(others, false, recommended.length)}
         </section>}
       </>}

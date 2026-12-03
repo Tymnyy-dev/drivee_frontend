@@ -10,7 +10,7 @@ export interface FeedSnapshotRow {
   driver_id: number;
   ts: string;
   driver_zone: number | null;
-  radius_m: number;
+  radius_m: number | null;
   order_ids: number[];
   pickup_m: (number | null)[];
   pickup_duration_s?: (number | null)[];
@@ -25,7 +25,7 @@ export interface SmartNotificationRow {
   price: number | null;
   pickup_m: number;
   pickup_duration_s?: number | null;
-  wave: number;
+  wave: number | null;
 }
 
 /**
@@ -49,6 +49,8 @@ export interface LoadedShiftDataset {
   snapshots: FeedSnapshotRow[];
   notifications: SmartNotificationRow[];
   ordersById: Map<number, Map<string, OrderPublicData | null>>;
+  observedWindow?: { firstEventTs: string; lastEventTs: string };
+  zoneDistances?: { zone_a: string; zone_b: string; distance_km: number }[];
   isFinalLike: boolean;
   warnings: string[];
 }

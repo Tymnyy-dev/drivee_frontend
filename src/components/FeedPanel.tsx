@@ -13,6 +13,7 @@ interface FeedPanelProps {
   skippedIds?: ReadonlySet<number>;
   minPrice: number | null;
   sourceTs?: string;
+  preserveOrder?: boolean;
   recommendedIds?: ReadonlySet<number>;
   demoRecommendations?: boolean;
   drivee?: boolean;
@@ -31,6 +32,7 @@ export function FeedPanel({
   skippedIds,
   minPrice,
   sourceTs,
+  preserveOrder = false,
   recommendedIds,
   demoRecommendations,
   drivee = false,
@@ -41,6 +43,7 @@ export function FeedPanel({
   const [pill, setPill] = useState<FeedFilterPill>('all');
 
   const visibleOrders = useMemo(() => {
+    if (preserveOrder) return orders;
     if (pill === 'visible' && skippedIds) {
       return orders.filter((o) => typeof o.order_id !== 'number' || !skippedIds.has(o.order_id));
     }
@@ -48,7 +51,7 @@ export function FeedPanel({
       return orders.filter((o) => o.pickup_m != null && o.pickup_m <= 1500);
     }
     return orders;
-  }, [orders, pill, skippedIds]);
+  }, [orders, pill, preserveOrder, skippedIds]);
 
   return (
     <section className={`panel${drivee ? ' feed-panel-drivee' : ''}${mobileHidden ? ' mobile-hidden' : ''}`} aria-label="Заказы в снимке">
@@ -62,7 +65,7 @@ export function FeedPanel({
         >
           Все ({orders.length})
         </button>
-        {skippedIds && <button
+        {!preserveOrder && skippedIds && <button
           type="button"
           className={`filter-pill ${pill === 'visible' ? 'active' : ''}`}
           aria-pressed={pill === 'visible'}
@@ -70,14 +73,14 @@ export function FeedPanel({
         >
           Подходящие
         </button>}
-        <button
+        {!preserveOrder && <button
           type="button"
           className={`filter-pill ${pill === 'nearby' ? 'active' : ''}`}
           aria-pressed={pill === 'nearby'}
           onClick={() => setPill('nearby')}
         >
           Рядом ≤ 1.5 км
-        </button>
+        </button>}
         <span className="filter-pill" style={{ cursor: 'default', opacity: 0.9 }}>
           {driverZone != null ? `Зона ${driverZone}` : 'Зона —'} ·{' '}
           {radiusM != null && radiusM > 0 ? formatDistanceMeters(radiusM) : 'Радиус —'}

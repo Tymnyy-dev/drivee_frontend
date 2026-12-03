@@ -28,6 +28,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     onStatus: (status: WsConnectionStatus, detail?: string) => void,
     private readonly onError: (detail: string) => void,
     private readonly economics?: unknown,
+    private readonly preserveRecordedEvents = false,
   ) {
     this.transport = new ShiftSocket((status, detail) => {
       if (status !== 'connected') this.retireAudioChannel();
@@ -143,7 +144,7 @@ export class WsAssistantBridge implements AssistantPlugin {
       return;
     }
     if (!this.shift && event.type !== 'shift_start') return;
-    if (event.type === 'notification' && this.skippedOrderIds.has(event.order_id)) return;
+    if (!this.preserveRecordedEvents && event.type === 'notification' && this.skippedOrderIds.has(event.order_id)) return;
 
     let economics: DriverEconomics | undefined;
     if (event.type === 'shift_start' && this.economics !== undefined) {
@@ -157,7 +158,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     let serialized: string;
     try {
       const message = makeShiftMessage(event, economics);
-      if (message.type === 'feed_update') {
+      if (!this.preserveRecordedEvents && message.type === 'feed_update') {
         message.payload.orders = message.payload.orders.filter(order => !this.skippedOrderIds.has(order.order_id));
       }
       const generation = this.shiftGeneration + (message.type === 'shift_start' ? 1 : 0);
@@ -250,13 +251,14 @@ export class WsAssistantBridge implements AssistantPlugin {
         }
         const skip = driver_decision?.decision === 'skip' && !this.skippedOrderIds.has(driver_decision.order_id)
           ? driver_decision : undefined;
-        if (skip) {
+        if (skip && !this.preserveRecordedEvents) {
           this.skippedOrderIds.add(skip.order_id);
           if (this.feed) this.feed.payload.orders = this.feed.payload.orders.filter(order => order.order_id !== skip.order_id);
           if (this.notification?.payload.order_id === skip.order_id) this.notification = null;
         }
-        if (skip || filters || passenger_in_car !== undefined) {
-          api.syncState({ filters, passenger_in_car, driver_decision: skip });
+        const decision = this.preserveRecordedEvents ? driver_decision : skip;
+        if (decision || filters || passenger_in_car !== undefined) {
+          api.syncState({ filters, passenger_in_car, driver_decision: decision });
         }
         break;
       }

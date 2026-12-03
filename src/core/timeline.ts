@@ -9,17 +9,41 @@ export interface TimelineBuildResult {
   endMs: number;
 }
 
-export function buildTimeline(dataset: LoadedShiftDataset): TimelineBuildResult {
+export const semifinalNotificationTtlSeconds = 6;
+
+export interface SemifinalWindow {
+  start: string | null;
+  end: string | null;
+}
+
+export function initialSnapshot(dataset: LoadedShiftDataset, startTs?: string) {
+  const window = dataset.observedWindow;
+  const at = startTs ?? window?.firstEventTs;
+  if (!at) return dataset.snapshots[0];
+  return dataset.snapshots.find(row => csvOrderTimestamp(row.ts) === at);
+}
+
+export function buildTimeline(dataset: LoadedShiftDataset, semifinal?: SemifinalWindow): TimelineBuildResult {
   const events: TimelineEvent[] = [];
   let seq = 0;
 
-  const shiftStartMs = parseCsvTimestampMs(dataset.selectedShift.shift_start);
-  const firstZone = dataset.snapshots[0]?.driver_zone ?? null;
+  const { shift_start, shift_end } = dataset.selectedShift;
+  const explicitWindow = semifinal && (semifinal.start !== null || semifinal.end !== null);
+  const startTs = csvOrderTimestamp(semifinal?.start ?? shift_start);
+  const endTs = csvOrderTimestamp(semifinal?.end ?? shift_end ?? undefined);
+  if (semifinal && (!startTs || (explicitWindow && (!semifinal.start || !semifinal.end)) ||
+      ((explicitWindow || shift_end) && !endTs) ||
+      (endTs && endTs <= startTs))) {
+    throw new Error('Укажите корректные windowStart и windowEnd, причём конец должен быть позже начала.');
+  }
+  const shiftStartTs = semifinal ? startTs! : shift_start;
+  const shiftStartMs = parseCsvTimestampMs(shiftStartTs);
+  const firstZone = initialSnapshot(dataset, semifinal ? shiftStartTs : undefined)?.driver_zone ?? null;
 
   events.push({
     id: `shift_start_${dataset.selectedShift.shift_id}`,
     kind: 'shift_start',
-    ts: dataset.selectedShift.shift_start,
+    ts: shiftStartTs,
     tsMs: shiftStartMs,
     priority: 0,
     seq: seq++,
@@ -38,12 +62,15 @@ export function buildTimeline(dataset: LoadedShiftDataset): TimelineBuildResult 
     });
   }
 
+  let latestNotificationMs = -Infinity;
   for (const notif of dataset.notifications) {
+    const tsMs = parseCsvTimestampMs(notif.sent_ts);
+    latestNotificationMs = Math.max(latestNotificationMs, tsMs);
     events.push({
       id: `notif_${seq}_${notif.order_id}`,
       kind: 'notification',
       ts: notif.sent_ts,
-      tsMs: parseCsvTimestampMs(notif.sent_ts),
+      tsMs,
       priority: 2,
       seq: seq++,
       notification: notif,
@@ -57,6 +84,15 @@ export function buildTimeline(dataset: LoadedShiftDataset): TimelineBuildResult 
   });
 
   const lastEventMs = events[events.length - 1]?.tsMs ?? shiftStartMs;
+  if (semifinal) {
+    const endMs = endTs ? parseCsvTimestampMs(endTs) : Math.max(
+      lastEventMs, latestNotificationMs + semifinalNotificationTtlSeconds * 1000,
+    );
+    if (events[0].tsMs < shiftStartMs || endMs < lastEventMs) {
+      throw new Error('Записанные события выходят за указанные границы смены.');
+    }
+    return { events, startMs: shiftStartMs, endMs };
+  }
   const shiftEndMs = dataset.selectedShift.shift_end
     ? parseCsvTimestampMs(dataset.selectedShift.shift_end)
     : lastEventMs + 15_000;

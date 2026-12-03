@@ -34,6 +34,7 @@ secrets.local.json
 data/
 shifts_sample/
 !public/sample-shift/*.csv
+!src/core/__tests__/fixtures/final_shift/*.csv
 
 # Local reports and design references
 /docs/demo-data-preparation.md

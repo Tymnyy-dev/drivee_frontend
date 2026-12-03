@@ -93,7 +93,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
   const ended = sim.shiftPhase === 'ended';
   const canShowDirection = !replay && started;
   if (showDirection && !canShowDirection) setShowDirection(false);
-  const canEndShift = !replay && started && sim.assistantMode === 'mock';
+  const canEndShift = !replay && !sim.contest && started && sim.assistantMode === 'mock';
   const confirmingEnd = canEndShift && endTarget !== null && endTarget === sim.dataset;
   if (endTarget && !confirmingEnd) setEndTarget(null);
   const listening = sim.isListening;

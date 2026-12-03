@@ -64,7 +64,7 @@ export function OrdersScreen({
         <div className="driver-feed">
           <FeedPanel driverZone={serverReplay ? historicalFeed?.driverZone ?? null : sim.driverZone}
             radiusM={serverReplay ? historicalFeed?.radiusM ?? null : sim.radiusM}
-            sourceTs={historicalFeed?.sourceTs} orders={orders}
+            sourceTs={historicalFeed?.sourceTs} orders={orders} preserveOrder={sim.contest}
             recommendedIds={recommendedIds} demoRecommendations={sim.assistantMode === 'mock'}
             drivee={redesigned} recommendationPrices={sim.recommendations}
             decisionsByOrder={sim.decisionsByOrder} skippedIds={skippedIds}

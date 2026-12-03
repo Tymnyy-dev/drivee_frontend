@@ -6,14 +6,15 @@ import type { ActiveNotification } from '../types/simulator';
 
 type Action = 'accept' | 'bid' | 'skip';
 
-export function SmartNotificationOverlay({ notification, currentMs, demo, actionSubmitted, voiceBusy, onAction, onDismiss }: {
+export function SmartNotificationOverlay({ notification, currentMs, demo, actionSubmitted, voiceBusy, onAction, onDismiss, onEmergencyStop }: {
   notification: ActiveNotification;
   currentMs: number;
   demo: boolean;
   actionSubmitted: boolean;
   voiceBusy: boolean;
   onAction: (command: string) => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
+  onEmergencyStop?: () => void;
 }) {
   const [action, setAction] = useState<Action | null>(null);
   const [bid, setBid] = useState(String(notification.price ?? ''));
@@ -28,10 +29,10 @@ export function SmartNotificationOverlay({ notification, currentMs, demo, action
   }
 
   return <section className="buddee-screen buddee-overlay buddee-smart-order" role="alertdialog" aria-modal="true"
-    aria-label="Смарт-уведомление" onKeyDown={event => { if (event.key === 'Escape') onDismiss(); }}>
+    aria-label="Смарт-уведомление" onKeyDown={event => { if (event.key === 'Escape') onDismiss?.(); }}>
     <header className="buddee-toolbar buddee-smart-header">
       <h1>Рекомендованный заказ</h1>
-      <button className="buddee-icon" type="button" aria-label="Скрыть уведомление" onClick={onDismiss} autoFocus><X size={20} /></button>
+      {onDismiss && <button className="buddee-icon" type="button" aria-label="Скрыть уведомление" onClick={onDismiss} autoFocus><X size={20} /></button>}
     </header>
     <div className="buddee-body">
       <div className="buddee-route buddee-smart-route">
@@ -66,6 +67,7 @@ export function SmartNotificationOverlay({ notification, currentMs, demo, action
     <footer className="buddee-countdown">
       <div><span>До возврата</span><span>{Math.ceil(remaining / 1000)} сек</span></div>
       <progress aria-label="Оставшееся время" max={notification.ttlSeconds * 1000} value={remaining} />
+      {onEmergencyStop && <button type="button" className="buddee-link" onClick={onEmergencyStop}>Аварийная остановка</button>}
     </footer>
   </section>;
 }

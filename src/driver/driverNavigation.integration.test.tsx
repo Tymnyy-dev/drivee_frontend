@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadSampleShiftDataset, parseCsvBundle } from '../core/csvLoader';
 import { downloadLogCsv, serializeLogCsv } from '../core/logger';
+import { buildTimeline } from '../core/timeline';
 import { SimulatorProvider, useSimulator } from '../simulation/SimulatorProvider';
 import type { VoiceInputCallbacks } from '../voice/voiceInput';
 import type { VoskVoiceState } from '../voice/voskVoiceInput';
@@ -12,6 +13,10 @@ import shifts from '../../public/sample-shift/shifts.csv?raw';
 import orders from '../../public/sample-shift/orders.csv?raw';
 import feed_snapshots from '../../public/sample-shift/feed_snapshots.csv?raw';
 import smart_notifications from '../../public/sample-shift/smart_notifications.csv?raw';
+import finalFeed from '../core/__tests__/fixtures/final_shift/feed_snapshots.csv?raw';
+import finalNotifications from '../core/__tests__/fixtures/final_shift/smart_notifications.csv?raw';
+import finalOrders from '../core/__tests__/fixtures/final_shift/orders.csv?raw';
+import finalZones from '../core/__tests__/fixtures/final_shift/zone_distances.csv?raw';
 
 vi.mock('../core/csvLoader', async importOriginal => ({
   ...await importOriginal<typeof import('../core/csvLoader')>(), loadSampleShiftDataset: vi.fn(),
@@ -151,6 +156,144 @@ function mount(serverReplay = false) {
     <DriverApp serverReplay={serverReplay} panelOpen={false} onTogglePanel={vi.fn()} />
   </SimulatorProvider>));
 }
+
+const semifinalFixture = parseCsvBundle({
+  feed_snapshots: finalFeed.replace('105;106,640;1420', '105;106;101,640;1420;850'),
+  smart_notifications: finalNotifications.trimEnd().split(/\r?\n/)
+    .concat('99001,701,101,2026-03-14 18:00:54,15,220,850,2').join('\n'),
+  orders: finalOrders,
+  zone_distances: finalZones,
+});
+
+async function withSemifinal(run: () => Promise<void>, query = '') {
+  const previousUrl = window.location.href;
+  window.history.replaceState(null, '', `?replay=csv&semifinal=1${query}`);
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(semifinalFixture);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    mount();
+    await run();
+  } finally {
+    vi.useRealTimers();
+    window.history.replaceState(null, '', previousUrl);
+  }
+}
+
+it('SF.2b locks controls, uses explicit bounds, and restarts only on request from the beginning', async () => {
+  await withSemifinal(async () => {
+    await startCsv();
+    const start = sim.timeline!.startMs;
+    expect(sim.currentMs).toBe(start);
+    expect(sim.feedOrders).toEqual([]);
+    expect(sim.driverZone).toBeNull();
+    act(() => { sim.pause(); sim.setSpeed(10); sim.seekTo(sim.timeline!.endMs); });
+    expect(sim.isPlaying).toBe(true);
+    expect(sim.speed).toBe(1);
+    expect(sim.currentMs).toBe(start);
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(sim.currentMs).toBe(start + 4_000);
+    expect(sim.feedOrders.map(order => order.order_id)).toEqual([101, 102]);
+    act(() => sim.play());
+    expect(sim.currentMs).toBe(start + 4_000);
+    act(() => sim.stopSemifinal());
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(sim.endedEarly).toBe(true);
+    expect(sim.currentMs).toBe(start + 4_000);
+    act(() => sim.play());
+    expect(sim.runId).toBe(2);
+    expect(sim.currentMs).toBe(start);
+    expect(sim.simulationEvents.map(event => event.type)).toEqual(['shift_start']);
+    act(() => vi.advanceTimersByTime(70_000));
+    expect(sim.isPlaying).toBe(false);
+    expect(sim.currentMs).toBe(start + 70_000);
+  }, '&windowStart=2026-03-14%2018%3A00%3A00&windowEnd=2026-03-14%2018%3A01%3A10');
+});
+
+it('SF.2b preserves the same fixture trace with decisions, persistent filters and a returning order', async () => {
+  await withSemifinal(async () => {
+    await startCsv();
+    const trace = () => sim.simulationEvents.filter(event =>
+      event.type === 'feed_update' || event.type === 'notification' || event.type === 'notification_expired');
+    act(() => vi.advanceTimersByTime(60_000));
+    const baseline = trace();
+    expect(sim.currentMs - sim.timeline!.startMs).toBe(60_000);
+    expect(sim.shiftPhase).toBe('ended');
+
+    act(() => sim.play());
+    expect(sim.simulationEvents.filter(event => event.type === 'notification')).toEqual([]);
+    act(() => {
+      sim.sendDriverText('пропусти', undefined, 101);
+      sim.sendDriverText('бери', undefined, 102);
+      sim.updateFilters({ min_price: 500 });
+    });
+    expect(sim.decisionsByOrder[101]?.decision).toBe('skip');
+    expect(sim.decisionsByOrder[102]?.decision).toBe('accept');
+    expect(sim.feedOrders.map(order => order.order_id)).toEqual([101, 102]);
+    openFeed();
+    expect(Array.from(feed()!.querySelectorAll('button[aria-label^="Заказ #"]'), node => node.getAttribute('aria-label')))
+      .toEqual(['Заказ #101', 'Заказ #102']);
+    act(() => vi.advanceTimersByTime(14_000));
+    const presentation = sim.activeNotification;
+    expect(presentation?.order_id).toBe(103);
+    act(() => sim.sendDriverText('ставь 600', undefined, 103));
+    expect(sim.decisionsByOrder[103]).toMatchObject({ decision: 'bid', bid: 600 });
+    act(() => sim.dismissNotification());
+    expect(sim.activeNotification).toBe(presentation);
+    act(() => vi.advanceTimersByTime(22_000));
+    expect(sim.activeNotification).toBeNull();
+    expect(sim.feedOrders).toEqual([]);
+    act(() => vi.advanceTimersByTime(14_000));
+    expect(sim.feedOrders.map(order => order.order_id)).toEqual([105, 106, 101]);
+    expect(sim.feedOrders[1]).toMatchObject({ order_id: 106, created_ts: null, passenger_price: null });
+    expect(sim.activeNotification?.order_id).toBe(101);
+    expect(sim.filters.min_price).toBe(500);
+    act(() => vi.advanceTimersByTime(10_000));
+    const withoutGeneratedId = (entries: ReturnType<typeof trace>) => entries.map(({ event_id: _, ...event }) => event);
+    expect(withoutGeneratedId(trace())).toEqual(withoutGeneratedId(baseline));
+    act(() => sim.play());
+    expect(sim.decisionsByOrder).toEqual({});
+    expect(sim.activeNotification).toBeNull();
+    expect(sim.filters.min_price).toBeNull();
+    expect(sim.transcript.filter(entry => entry.speaker === 'driver')).toEqual([]);
+  });
+});
+
+it('SF.2b sends recorded orders and notifications despite a server skip and clocks through disconnect', async () => {
+  await withSemifinal(async () => {
+    await startCsv(true);
+    const socket = MockSocket.instance;
+    const start = sim.currentMs;
+    act(() => sim.sendDriverText('пропусти', undefined, 101));
+    const request = socket.messages().find(frame => frame.type === 'driver_utterance');
+    act(() => vi.advanceTimersByTime(11_200));
+    expect(sim.currentMs).toBe(start + 11_200);
+    expect(socket.messages().filter(frame => frame.type === 'feed_update')).toHaveLength(2);
+    act(() => socket.receive({ type: 'state_sync', ts: request.ts, reply_to_event_id: request.event_id,
+      payload: { driver_decision: { order_id: 101, decision: 'skip', bid: null } },
+    }));
+    expect(sim.decisionsByOrder[101]?.decision).toBe('skip');
+    act(() => vi.advanceTimersByTime(39_200));
+    const feeds = socket.messages().filter(frame => frame.type === 'feed_update');
+    expect(feeds.at(-1).payload.orders.map((order: { order_id: number }) => order.order_id)).toEqual([105, 106, 101]);
+    expect(socket.messages().filter(frame => frame.type === 'notification').map(frame => frame.payload.order_id)).toEqual([103, 101]);
+    act(() => sim.disconnectWs());
+    act(() => vi.advanceTimersByTime(8_000));
+    expect(sim.currentMs).toBe(start + 58_400);
+    expect(sim.activeNotification?.order_id).toBe(106);
+    expect(sim.isPlaying).toBe(true);
+  });
+});
+
+it('SF.2b rejects incomplete or contradictory explicit window metadata', async () => {
+  await withSemifinal(async () => {
+    await act(() => sim.loadSampleShift());
+    expect(sim.timeline).toBeNull();
+    expect(sim.loadError).toMatch(/windowStart и windowEnd/);
+  }, '&windowStart=2026-03-14%2018%3A00%3A00');
+  expect(() => buildTimeline(semifinalFixture, {
+    start: '2026-03-14 18:00:10', end: '2026-03-14 18:00:59',
+  })).toThrow(/выходят за указанные границы/);
+});
 
 function button(label: string | RegExp, parent: ParentNode = container): HTMLButtonElement {
   const match = Array.from(parent.querySelectorAll('button')).find(candidate => {
