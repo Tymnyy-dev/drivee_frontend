@@ -8,6 +8,7 @@ export type VoskVoiceState = 'idle' | 'preparing' | 'ready' | 'requesting' | 'li
 
 type CaptureMessage =
   | { type: 'audio'; samples: Float32Array; lastSpeechFrame: number | null; frame: number }
+  | { type: 'meter'; rms: number; peak: number; noise: number | null; silenceMs: number | null; lastSpeechMs: number | null; hint: boolean }
   | { type: 'flushed'; reason: 'pause' | 'manual'; frame: number; speechFrame: number | null };
 
 interface Session {
@@ -121,6 +122,10 @@ export class VoskVoiceInput implements VoiceInput {
       audioTrack.addEventListener('ended', () => this.sessionError(session, 'Микрофон отключён.'), { once: true });
       const context = new AudioContext({ sampleRate });
       session.context = context;
+      performance.mark('buddee.voice.capture-open', { detail: {
+        captureId: session.id, deviceRate: audioTrack.getSettings?.().sampleRate ?? null,
+        contextRate: context.sampleRate, adaptive: this.adaptive,
+      } });
       if (context.sampleRate !== sampleRate) throw new Error('unsupported sample rate');
       await context.audioWorklet.addModule(workletUrl);
       if (this.session !== session) return;
@@ -161,6 +166,11 @@ export class VoskVoiceInput implements VoiceInput {
       node.onprocessorerror = () => this.sessionError(session, 'Ошибка захвата звука.');
       node.port.onmessage = ({ data }: MessageEvent<CaptureMessage>) => {
         if (this.session !== session) return;
+        if (data.type === 'meter') {
+          const { rms, peak, noise, silenceMs, lastSpeechMs, hint } = data;
+          performance.mark('buddee.voice.capture-meter', { detail: { captureId: session.id, rms, peak, noise, silenceMs, lastSpeechMs, hint } });
+          return;
+        }
         if (data.type === 'flushed') {
           if (data.reason === 'pause') {
             session.pauseEndpoint = true;
@@ -201,7 +211,7 @@ export class VoskVoiceInput implements VoiceInput {
   }
 
   cancel(): void {
-    if (this.session) this.release(this.session);
+    if (this.session) this.release(this.session, 'cancel');
   }
 
   dispose(): void {
@@ -225,7 +235,7 @@ export class VoskVoiceInput implements VoiceInput {
     if (session.stoppedAt !== undefined) {
       performance.measure('buddee.vosk.manualStopToFinal', { start: session.stoppedAt, end: resultAt, detail });
     }
-    this.release(session);
+    this.release(session, detail.stop, Boolean(text));
     if (text) {
       performance.measure('buddee.vosk.finalToCommand', { start: resultAt, end: performance.now(), detail });
       this.callbacks.onFinalText?.(text, formatRealTs(), {
@@ -234,7 +244,7 @@ export class VoskVoiceInput implements VoiceInput {
     } else this.callbacks.onNoSpeech?.();
   }
 
-  private release(session: Session): void {
+  private release(session: Session, reason: string, hasFinal = false): void {
     this.session = undefined;
     clearTimeout(session.timer);
     if (session.capture) {
@@ -246,13 +256,14 @@ export class VoskVoiceInput implements VoiceInput {
     for (const track of session.stream?.getTracks() ?? []) track.stop();
     if (session.context && session.context.state !== 'closed') void session.context.close();
     session.recognizer?.remove();
+    performance.mark('buddee.voice.capture-closed', { detail: { captureId: session.id, reason, hasFinal } });
     this.callbacks.onInterimText?.('');
     this.setState('ready');
   }
 
   private sessionError(session: Session, message: string): void {
     if (this.session !== session) return;
-    this.release(session);
+    this.release(session, 'error');
     this.fail(message);
   }
 

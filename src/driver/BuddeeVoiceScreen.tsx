@@ -47,9 +47,15 @@ export function BuddeeVoiceScreen({ onBack, onOverview, onEndShift }: {
     </div>
     <footer className="buddee-listening-actions">
       {sim.voiceError && !noSpeech && <p role="alert">{sim.voiceError}</p>}
+      {sim.ttsProblem && <p role="status">{sim.ttsProblem}</p>}
       <button type="button" className="buddee-quiet-switch" role="switch" aria-checked={quiet}
         aria-label="Тихий режим" onClick={() => sim.setSoundEnabled(enabled => !enabled)}>
         <span>Тихий режим<br />{quiet ? 'включён' : 'выключён'}</span>
+        <span className="buddee-quiet-track" aria-hidden="true" />
+      </button>
+      <button type="button" className="buddee-quiet-switch" role="switch" aria-checked={sim.passengerInCar}
+        aria-label="Режим пассажира" onClick={sim.togglePassenger}>
+        <span>Режим пассажира<br />{sim.passengerInCar ? 'включён' : 'выключен'}</span>
         <span className="buddee-quiet-track" aria-hidden="true" />
       </button>
       <button type="button" className="buddee-primary buddee-listening-stop" onClick={() => void sim.toggleMicrophone()}

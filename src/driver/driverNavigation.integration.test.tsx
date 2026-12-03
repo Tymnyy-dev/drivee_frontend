@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadSampleShiftDataset, parseCsvBundle } from '../core/csvLoader';
 import { downloadLogCsv, serializeLogCsv } from '../core/logger';
 import { buildTimeline } from '../core/timeline';
+import { formatRealTs, formatVirtualTs } from '../core/time';
 import { SimulatorProvider, useSimulator } from '../simulation/SimulatorProvider';
 import type { VoiceInputCallbacks } from '../voice/voiceInput';
 import type { VoskVoiceState } from '../voice/voskVoiceInput';
@@ -50,7 +51,8 @@ vi.mock('../voice/voskVoiceInput', () => ({
 
 let outputPlayback: ((playing: boolean) => void) | undefined;
 let finishOutput: (() => void) | undefined;
-const speak = vi.fn((_text: string, options: { onPlaybackChange?: (playing: boolean) => void }) => {
+const speak = vi.fn((_text: string, options: { onPlaybackChange?: (playing: boolean) => void;
+  onOutputStart?: (at: number) => void; onOutputComplete?: () => void }) => {
   outputPlayback = options.onPlaybackChange;
   return new Promise<void>(resolve => { finishOutput = resolve; });
 });
@@ -258,22 +260,25 @@ it('SF.2b preserves the same fixture trace with decisions, persistent filters an
   });
 });
 
-it('SF.2b sends recorded orders and notifications despite a server skip and clocks through disconnect', async () => {
+it.each(['driver', 'service'] as const)('preserves contest events and clocks through disconnect with %s auth', async auth => {
   await withSemifinal(async () => {
-    await startCsv(true);
+    await startCsv(auth === 'service' ? 'service' : true);
     const socket = MockSocket.instance;
     const start = sim.currentMs;
+    const routing = auth === 'service' ? { driver_id: '701' } : {};
+    expect(socket.messages()[0]).toMatchObject({ type: 'shift_start', payload: { driver_id: 701 }, ...routing });
     act(() => sim.sendDriverText('пропусти', undefined, 101));
     const request = socket.messages().find(frame => frame.type === 'driver_utterance');
     act(() => vi.advanceTimersByTime(11_200));
     expect(sim.currentMs).toBe(start + 11_200);
     expect(socket.messages().filter(frame => frame.type === 'feed_update')).toHaveLength(2);
-    act(() => socket.receive({ type: 'state_sync', ts: request.ts, reply_to_event_id: request.event_id,
+    act(() => socket.receive({ type: 'state_sync', ts: request.ts, reply_to_event_id: request.event_id, ...routing,
       payload: { driver_decision: { order_id: 101, decision: 'skip', bid: null } },
     }));
     expect(sim.decisionsByOrder[101]?.decision).toBe('skip');
     act(() => vi.advanceTimersByTime(39_200));
     const feeds = socket.messages().filter(frame => frame.type === 'feed_update');
+    expect(feeds.at(-1).driver_id).toBe(routing.driver_id);
     expect(feeds.at(-1).payload.orders.map((order: { order_id: number }) => order.order_id)).toEqual([105, 106, 101]);
     expect(socket.messages().filter(frame => frame.type === 'notification').map(frame => frame.payload.order_id)).toEqual([103, 101]);
     act(() => sim.disconnectWs());
@@ -282,6 +287,44 @@ it('SF.2b sends recorded orders and notifications despite a server skip and cloc
     expect(sim.activeNotification?.order_id).toBe(106);
     expect(sim.isPlaying).toBe(true);
   });
+});
+
+it('keeps the service credential in memory, releases it on mode change and invalidates a changed CSV-derived actor', async () => {
+  const token = 'test-service_' + 's'.repeat(24);
+  const storage = vi.spyOn(Storage.prototype, 'setItem');
+  const originalUrl = window.location.href;
+  try {
+    mount();
+    act(() => sim.setAssistantMode('ws'));
+    act(() => sim.setWsAuthMode('service'));
+    act(() => sim.editWsCredentials('token', token));
+    expect(sim.wsConfigured).toBe(false);
+    await act(() => sim.loadSampleShift());
+    expect(sim.wsConfigured).toBe(true);
+    act(() => sim.connectWs());
+    const first = MockSocket.instance;
+    act(() => first.open());
+    act(() => sim.play());
+    expect(first.messages()[0]).toMatchObject({ driver_id: '10', payload: { driver_id: 10 } });
+    const changed = { ...fixture, selectedShift: { ...fixture.selectedShift, driver_id: 22 } };
+    vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(changed);
+    await act(() => sim.loadSampleShift());
+    expect(first.readyState).toBe(3);
+    expect(sim.wsStatus).toBe('disconnected');
+    act(() => sim.connectWs());
+    const second = MockSocket.instance;
+    act(() => second.open());
+    act(() => sim.play());
+    expect(second.messages()[0]).toMatchObject({ driver_id: '22', payload: { driver_id: 22 } });
+    expect(JSON.stringify(storage.mock.calls)).not.toContain(token);
+    expect(JSON.stringify([...first.messages(), ...second.messages()])).not.toContain(token);
+    expect(window.location.href).toBe(originalUrl);
+    act(() => sim.setWsAuthMode('driver'));
+    expect(sim.wsCredentials.token).toBe('');
+    expect(sim.wsConfigured).toBe(false);
+  } finally {
+    storage.mockRestore();
+  }
 });
 
 it('SF.2b rejects incomplete or contradictory explicit window metadata', async () => {
@@ -293,6 +336,205 @@ it('SF.2b rejects incomplete or contradictory explicit window metadata', async (
   expect(() => buildTimeline(semifinalFixture, {
     start: '2026-03-14 18:00:10', end: '2026-03-14 18:00:59',
   })).toThrow(/выходят за указанные границы/);
+});
+
+it('SF.3a exports final Vosk text at speech end and only audibly started, completed Piper replies', async () => {
+  await withSemifinal(async () => {
+    await startCsv(true);
+    const socket = MockSocket.instance;
+    const response = { type: 'assistant_message', ts: '2026-03-14 18:00:04',
+      payload: { action: 'confirm', order_id: null, bid: null, text: 'Вопрос', speak: true, has_audio: false, audio_mime: null } };
+    act(() => socket.receive(response));
+    expect(sim.transcript.some(row => row.text === 'Вопрос')).toBe(true);
+    expect(sim.logEntries).toEqual([]);
+    await act(() => sim.prepareVoice());
+    act(() => sim.togglePassenger());
+    const reply = (text: string) => socket.receive({ ...response, payload: { ...response.payload, text } });
+    act(() => reply('Отменена до звука'));
+    act(() => { sim.setSoundEnabled(false); sim.setSoundEnabled(true); });
+    act(() => reply('Оборвана после начала'));
+    const interrupted = speak.mock.lastCall![1];
+    act(() => interrupted.onOutputStart?.(performance.now()));
+    act(() => { sim.setSoundEnabled(false); sim.setSoundEnabled(true); });
+    act(() => reply('Прозвучала полностью'));
+    const played = speak.mock.lastCall![1];
+    act(() => vi.advanceTimersByTime(160));
+    const graphAt = performance.now();
+    act(() => {
+      played.onOutputStart?.(graphAt);
+      played.onOutputStart?.(graphAt + 1);
+    });
+    expect(sim.logEntries).toEqual([]);
+    act(() => {
+      played.onOutputComplete?.();
+      played.onOutputComplete?.();
+    });
+    expect(sim.logEntries).toEqual([expect.objectContaining({
+      speaker: 'assistant', action: 'info', text: 'Прозвучала полностью',
+      ts: formatVirtualTs(sim.timeline!.startMs + 160),
+      real_ts: formatRealTs(new Date(performance.timeOrigin + graphAt)),
+    })]);
+    act(() => sim.setRecognitionMode('vosk'));
+    await act(() => sim.toggleMicrophone());
+    const endOfSpeech = performance.now();
+    act(() => vi.advanceTimersByTime(1_040));
+    act(() => lateFinal?.('ставь пятьсот', ts, { speechEnd: endOfSpeech, final: performance.now() }));
+    expect(sim.logEntries.at(-1)).toMatchObject({ speaker: 'driver', action: 'command', text: 'ставь пятьсот', bid: 500,
+      ts: formatVirtualTs(sim.timeline!.startMs + 160),
+      real_ts: formatRealTs(new Date(performance.timeOrigin + endOfSpeech)) });
+    act(() => {
+      sim.setTeamName('Будди');
+    });
+    act(() => { sim.exportLogCsv(); sim.exportExcelLog(); });
+    expect(downloadLogCsv).toHaveBeenCalledWith(sim.logEntries, undefined, 'Будди_log.csv');
+    expect(downloadLogCsv).toHaveBeenCalledWith(sim.logEntries, undefined, 'Будди_log_excel.csv', true);
+  });
+});
+
+it('SF.3a.1 probes Piper without a shift and keeps the control phrase out of a contest run', async () => {
+  await withSemifinal(async () => {
+    let check!: Promise<void>;
+    act(() => { check = sim.runSoundCheck(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const options = speak.mock.lastCall![1];
+    expect(speak.mock.lastCall![0]).toBe('Проверка звука Buddee.');
+    await act(async () => {
+      options.onOutputStart?.(performance.now());
+      options.onOutputComplete?.();
+      finishOutput?.();
+      await check;
+    });
+    expect(sim.soundCheck.message).toContain('Цифровой сигнал зарегистрирован');
+    expect(sim.logEntries).toEqual([]);
+    expect(sim.transcript).toEqual([]);
+    await startCsv();
+    const count = speak.mock.calls.length;
+    await act(() => sim.runSoundCheck());
+    expect(speak).toHaveBeenCalledTimes(count);
+    expect(sim.logEntries.some(entry => entry.text === 'Проверка звука Buddee.')).toBe(false);
+  });
+});
+
+it('SF.3a.1 defers valid WebSocket replies during capture and plays sequential replies without cancellation', async () => {
+  mount();
+  await startCsv(true);
+  await act(() => sim.prepareVoice());
+  act(() => { sim.togglePassenger(); sim.setRecognitionMode('vosk'); });
+  await act(() => sim.toggleMicrophone());
+  const client = MockSocket.instance;
+  const feedEventId = client.messages().find(message => message.type === 'feed_update').event_id;
+  const reply = (text: string, speakReply = true) => client.receive({ type: 'assistant_message', ts, reply_to_event_id: feedEventId,
+    payload: { action: 'info', order_id: null, bid: null, text, speak: speakReply, has_audio: false, audio_mime: null } });
+  act(() => reply('Ждём закрытия записи'));
+  expect(speak).not.toHaveBeenCalled();
+  await act(async () => { setVoskState('ready'); await Promise.resolve(); });
+  expect(speak.mock.lastCall?.[0]).toBe('Ждём закрытия записи');
+  act(() => reply('Следующая реплика'));
+  expect(speak).toHaveBeenCalledTimes(1);
+  await act(async () => { finishOutput?.(); });
+  expect(speak.mock.lastCall?.[0]).toBe('Следующая реплика');
+  await act(async () => { finishOutput?.(); });
+  act(() => reply('Только текст', false));
+  expect(sim.ttsProblem).toContain('текстом');
+  act(() => { sim.setSoundEnabled(false); reply('Звук выключен'); });
+  expect(sim.ttsProblem).toContain('выключен');
+  expect(speak).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])('SF.3a.1b voices a valid proactive notification and preserves the contest log (WS: %s)', async ws => {
+  await withSemifinal(async () => {
+    await startCsv(ws);
+    act(() => sim.togglePassenger());
+    await act(async () => { vi.advanceTimersByTime(14_000); });
+    const notification = sim.activeNotification!;
+    expect(notification.order_id).toBe(103);
+    if (ws) {
+      const socket = MockSocket.instance;
+      const event = socket.messages().find(frame => frame.type === 'notification');
+      expect(event.event_id).toMatch(/^\d+:notif_/);
+      const response = (text: string, speakReply: boolean) => socket.receive({
+        type: 'assistant_message', ts, reply_to_event_id: event.event_id,
+        payload: { action: 'recommend', order_id: 103, bid: null, text, speak: speakReply, has_audio: false, audio_mime: null },
+      });
+      act(() => response('Только текст', false));
+      expect(sim.ttsProblem).toContain('текстом');
+      act(() => response('Выгодный заказ', true));
+      expect(speak.mock.lastCall?.[0]).toBe('Выгодный заказ, 560 рублей, зона 12 — зона 25');
+      const count = speak.mock.calls.length;
+      act(() => vi.advanceTimersByTime(6_000));
+      act(() => response('Просроченный совет', true));
+      expect(speak).toHaveBeenCalledTimes(count);
+      expect(sim.logEntries).toEqual([]);
+    } else {
+      // The local queue prioritizes the recorded notification over a pending recommendation.
+      expect(speak.mock.lastCall?.[0]).toContain('руб');
+      const options = speak.mock.lastCall![1];
+      await act(async () => { options.onOutputStart?.(performance.now()); options.onOutputComplete?.(); finishOutput?.(); });
+      expect(sim.logEntries.at(-1)).toMatchObject({ speaker: 'assistant', action: 'recommend', order_id: 103 });
+    }
+  });
+});
+
+it.each(['automatic', 'manual'] as const)('keeps CSV and backend events moving during capture, then plays only current speech (%s)', async ending => {
+  await withSemifinal(async () => {
+    await startCsv(true);
+    await act(() => sim.prepareVoice());
+    act(() => { sim.togglePassenger(); sim.setRecognitionMode('vosk'); });
+    await act(() => sim.toggleMicrophone());
+    const start = sim.currentMs;
+    const socket = MockSocket.instance;
+    const sendRecommendation = (type: string, id: number, text: string) => {
+      const event = socket.messages().filter(frame => frame.type === type).at(-1);
+      socket.receive({ type: 'assistant_message', ts, reply_to_event_id: event.event_id, payload: {
+        action: 'recommend', order_id: id, bid: null, text, speak: true, has_audio: false, audio_mime: null,
+      } });
+    };
+    act(() => {
+      vi.advanceTimersByTime(14_000);
+      sendRecommendation('notification', 103, 'Первое уведомление');
+    });
+    expect(sim.currentMs).toBe(start + 14_000);
+    expect(sim.feedOrders.map(order => order.order_id)).toEqual([101, 102, 103]);
+    expect(container.querySelector('[aria-label="Смарт-уведомление"]')).not.toBeNull();
+    expect(sim.recommendations).toHaveProperty('103');
+    expect(speak).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(22_000));
+    expect(sim.isListening).toBe(true);
+    expect(sim.currentMs).toBe(start + 36_000);
+    expect(sim.activeNotification).toBeNull();
+    expect(sim.feedOrders).toEqual([]);
+    expect(socket.messages().some(frame => frame.type === 'notification_expired' && frame.payload.order_id === 103)).toBe(true);
+    expect(speak).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(12_000);
+      sendRecommendation('feed_update', 105, 'Совет A');
+      sendRecommendation('feed_update', 101, 'Совет B');
+      vi.advanceTimersByTime(2_000);
+      sendRecommendation('notification', 101, 'Текущее уведомление');
+    });
+    expect(sim.currentMs).toBe(start + 50_000);
+    expect(sim.activeNotification?.order_id).toBe(101);
+    expect(speak).not.toHaveBeenCalled();
+    if (ending === 'manual') {
+      await act(() => sim.toggleMicrophone());
+      expect(sim.voiceActivity).toBe('processing');
+    }
+    await act(async () => {
+      setVoskState('ready');
+      lateFinal?.('сколько я заработал', ts, { speechEnd: performance.now(), final: performance.now() });
+      const command = socket.messages().find(frame => frame.type === 'driver_utterance');
+      socket.receive({ type: 'assistant_message', ts, reply_to_event_id: command.event_id, payload: {
+        action: 'info', order_id: null, bid: null, text: 'Ответ на команду', speak: true, has_audio: false, audio_mime: null,
+      } });
+    });
+    expect(socket.messages().filter(frame => frame.type === 'driver_utterance')).toHaveLength(1);
+    expect(speak.mock.calls.map(([text]) => text)).toEqual(['Ответ на команду']);
+    await act(async () => { finishOutput?.(); });
+    expect(speak.mock.lastCall?.[0]).toBe('Выгодный заказ, 220 рублей, зона 12 — зона 4');
+    expect(sim.logEntries.every(row => row.speaker === 'driver')).toBe(true);
+  });
 });
 
 function button(label: string | RegExp, parent: ParentNode = container): HTMLButtonElement {
@@ -473,13 +715,17 @@ it('restores observed notification fields and a redacted feed after a disconnect
   } finally { vi.useRealTimers(); }
 });
 
-async function startCsv(ws = false) {
+async function startCsv(ws: boolean | 'service' = false) {
   await act(() => sim.loadSampleShift());
   if (ws) {
+    if (ws === 'service') {
+      act(() => sim.setAssistantMode('ws'));
+      act(() => sim.setWsAuthMode('service'));
+    }
     act(() => {
       sim.setAssistantMode('ws');
       sim.editWsCredentials('token', 'test_token_12345678901234567890');
-      sim.editWsCredentials('driverId', '10');
+      if (ws !== 'service') sim.editWsCredentials('driverId', '10');
     });
     act(() => sim.connectWs());
     act(() => MockSocket.instance.open());

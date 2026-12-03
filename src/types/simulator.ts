@@ -157,6 +157,7 @@ export type AssistantBusEvent =
     };
 
 export interface AssistantSayInput {
+  orderIds?: readonly number[];
   spokenText?: string;
   notificationId?: string;
   action: AssistantAction;

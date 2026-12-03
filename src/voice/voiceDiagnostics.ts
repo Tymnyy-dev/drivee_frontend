@@ -44,3 +44,34 @@ export function collectVoiceDiagnostics(marks: readonly VoiceMark[]) {
     .slice(-12).map(mark => ({ stage: mark.name, ...mark.detail }));
   return { profile: import.meta.env.MODE, requestedThreads: 4, actualThreads, measurements, notifications };
 }
+
+export function shareableVoiceDiagnostics(marks: readonly VoiceMark[]) {
+  const stages = new Set([
+    'capture-open', 'capture-meter', 'capture-closed', 'speech-end-estimated', 'manual-stop',
+    'vosk-final', 'command-dispatch', 'ws-sent', 'reply-received', 'playback-skipped',
+    'playback-waiting-mic', 'piper-start', 'pcm-ready', 'graph-signal', 'output-interrupted', 'prepared',
+    'passenger-changed', 'sound-changed', 'state-sent', 'state-synced',
+    'ws-notification-sent', 'ws-assistant-message',
+  ]);
+  const fields = ['captureId', 'deviceRate', 'contextRate', 'adaptive', 'rms', 'peak', 'noise', 'silenceMs',
+    'lastSpeechMs', 'hint', 'hasFinal', 'notification', 'threads', 'passengerInCar', 'soundEnabled', 'speak',
+    'hasFilters', 'hasReplyTo', 'isNotificationReply', 'correlated'];
+  const reasons = new Set(['automatic', 'manual', 'pause', 'cancel', 'error', 'sound-disabled', 'passenger',
+    'server-speak-disabled', 'piper-not-ready', 'stale-command', 'generation-mismatch', 'piper-error', 'recording', 'recording-start',
+    'expired-or-replaced', 'stale-before-queue', 'stale-before-synthesis', 'stale-during-playback-preparation',
+    'replaced-in-queue', 'higher-priority', 'context-reset', 'connection-lost', 'new-command', 'left-voice-screen']);
+  return {
+    profile: import.meta.env.MODE,
+    events: marks.filter(mark => mark.name.startsWith('buddee.voice.') && stages.has(mark.name.slice(13)))
+      .slice(-120).map(mark => {
+        const detail = mark.detail ?? {};
+        const scalar = Object.fromEntries(fields.filter(key => detail[key] === null ||
+          typeof detail[key] === 'number' || typeof detail[key] === 'boolean').map(key => [key, detail[key]]));
+        const commandId = /^drv_\d+$/.test(detail.commandId) ? detail.commandId : undefined;
+        const replyId = /^reply_\d+$/.test(detail.replyId) ? detail.replyId : undefined;
+        const source = detail.source === 'mock' || detail.source === 'ws' ? detail.source : undefined;
+        const reason = reasons.has(detail.reason) ? detail.reason : undefined;
+        return { stage: mark.name.slice(13), atMs: Math.round(mark.startTime), commandId, replyId, source, reason, ...scalar };
+      }),
+  };
+}

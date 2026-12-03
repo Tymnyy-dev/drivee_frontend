@@ -147,13 +147,13 @@ export function resolveDriverCommand(raw: string): CommandResolution {
     };
   }
 
-  const price = /^(?:(?:(?:ставь|поставь) )?(?:минимум|минималка|минималку)|(?:(?:только|заказы) )?от|минимальная цена(?: от)?|не меньше|не предлагай заказы дешевле)(?: (.*))?$/.exec(text);
+  const price = /^(?:(?:(?:ставь|поставь) )?(?:минимум|минималка|минималку)|(?:(?:только|заказы|примени фильтр|показывай заказы) )?от|минимальная цена(?: от)?|не меньше|не предлагай заказы дешевле)(?: (.*))?$/.exec(text);
   const cheaper = /^дешевле(?: (.*?))? не показывай$/.exec(text);
   if (price || cheaper) {
     const argument = price?.[1] ?? cheaper?.[1] ?? '';
     if (distanceUnit.test(argument)) return { status: 'ambiguous', reason: 'minimum-distance' };
     const amount = withoutPriceUnit(argument);
-    const value = quantity(amount);
+    const value = quantity(amount === 'трехста' ? 'трехсот' : amount);
     if (value !== undefined && value <= maxFilterValue) return exact({ kind: 'price', value });
     return !amount || amount === 'за' || (amount === 'ты' && text === 'минимум ты')
       ? { status: 'missing', intent: 'price', parameter: 'amount' } : invalid;
@@ -163,7 +163,7 @@ export function resolveDriverCommand(raw: string): CommandResolution {
     return { status: 'ambiguous', reason: 'price-direction' };
   }
 
-  const distance = /^(?:(?:подача )?(?:до|дальше|не (?:дальше|больше|более)|максимум)|не предлагай заказы дальше|максимальная подача(?: до)?)(?: (.*))?$/.exec(text);
+  const distance = /^(?:(?:(?:подача|примени фильтр) )?(?:до|дальше|не (?:дальше|больше|более)|максимум)|не предлагай заказы дальше|максимальная подача(?: до)?|установи максимальную дистанцию подачи)(?: (.*))?$/.exec(text);
   if (distance) return resolveDistance(distance[1] ?? '');
 
   if (/^(?:сброс|сбрось(?: фильтры)?|покажи все|очисти(?: фильтры)?|убери все ограничения)$/.test(text)) return exact({ kind: 'reset' });
@@ -182,6 +182,6 @@ export function resolveDriverCommand(raw: string): CommandResolution {
   }
   if (/^(?:бери|беру|принимай|принять|давай)(?: заказ)?$/.test(text)) return exact({ kind: 'accept' });
   if (/^бери[ ,]+бери$/.test(text)) return exact({ kind: 'accept', repeated: true });
-  if (/^(?:пропусти|пропуск|скип|не надо|нет)(?: заказ)?$/.test(text)) return exact({ kind: 'skip' });
+  if (/^(?:пропусти(?:ть)?|пропуск|скип|не надо|нет)(?: заказ)?$/.test(text)) return exact({ kind: 'skip' });
   return { status: 'unknown' };
 }

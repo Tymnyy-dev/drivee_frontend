@@ -91,16 +91,17 @@ export class PiperSpeechOutput extends EventTarget {
     const resume = audio.resume().then(() => performance.now() - start - constructedMs);
     this.#meterReady ??= audio.audioWorklet.addModule(this.options.meterUrl).catch(error => {
       if (this.#audio === audio) this.#meterReady = undefined;
-      throw error;
+      throw new Error(`Не загружен output-meter: ${error instanceof Error ? error.message : String(error)}`);
     });
     let timer;
     try {
       const [resumeMs] = await Promise.race([
         Promise.all([resume, this.#meterReady]),
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Не удалось разблокировать аудиовыход")), 5000);
+          timer = setTimeout(() => reject(new Error(`Не удалось разблокировать аудиовыход (AudioContext: ${audio.state})`)), 5000);
         }),
       ]);
+      if (audio.state !== "running") throw new Error(`AudioContext: ${audio.state}`);
       return {constructedMs,resumeMs,totalMs:performance.now()-start,sampleRate:audio.sampleRate};
     } finally {
       clearTimeout(timer);
@@ -113,7 +114,7 @@ export class PiperSpeechOutput extends EventTarget {
 
   async speak(text, {parts, split = true, quiet = false, play = true, cache = true, replyId, commandId,
     trim = this.options.trim, trace = false, observeSegments = false,
-    isCurrent = () => true, onOutputStart, onPlaybackChange, waitForEnd = false, rate = 1} = {}) {
+    isCurrent = () => true, onOutputStart, onOutputComplete, onPlaybackChange, waitForEnd = false, rate = 1} = {}) {
     this.cancel();
     if (quiet) return {cancelled: true};
     const generation = this.#generation;
@@ -125,6 +126,7 @@ export class PiperSpeechOutput extends EventTarget {
     const result = {phonemeMs: 0, inferenceMs: 0, pcmDurationMs: 0, durationMs: 0, underrunMs: 0, cacheHits: 0, segments: []};
     let scheduledEnd = 0;
     let startPromise;
+    let outputStarted = false;
     const endings = [];
     let audibleSegments = 0;
     const markAudible = (entry) => {
@@ -216,6 +218,8 @@ export class PiperSpeechOutput extends EventTarget {
               result.portRoundTripMs = performance.now() - result.pingAt;
               return;
             }
+            if (outputStarted) return;
+            outputStarted = true;
             result.renderMs = performance.now() - started;
             result.contextTime = data.contextTime;
             result.graphLeadingMs = (data.contextTime - data.firstFrame) * 1000;
@@ -231,7 +235,7 @@ export class PiperSpeechOutput extends EventTarget {
             mark("graph-signal", { contextTime: data.contextTime });
             this.#emit("output-start", {...result, ...ids});
             markAudible(entry);
-            onOutputStart?.();
+            onOutputStart?.(Math.max(0, performance.now() - Math.max(0, result.portContextLagMs)));
             if (observeSegments) this.#emit("segment-start", {index,contextTime:data.contextTime});
             entry.finish?.();
             entry.finish = null;
@@ -275,13 +279,16 @@ export class PiperSpeechOutput extends EventTarget {
         }
       }
       await startPromise;
-      if (waitForEnd) await Promise.all(endings);
+      if (waitForEnd || onOutputComplete) await Promise.all(endings);
+      if (generation === this.#generation) onOutputComplete?.();
       return generation === this.#generation ? result : {cancelled: true};
     } catch (error) {
       if (generation !== this.#generation) return {cancelled: true};
       this.cancel();
       this.#emit("error", {error, ...ids});
       throw error;
+    } finally {
+      if (outputStarted && generation !== this.#generation) mark("output-interrupted");
     }
   }
 

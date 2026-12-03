@@ -84,6 +84,30 @@ it('holds a queued response until its source actually ends', async () => {
   output.dispose();
 });
 
+it.each(['before', 'during', 'complete', 'error'])('fires completion only for a fully rendered phrase (%s)', async phase => {
+  const output = create();
+  await prepare(output);
+  const onOutputStart = vi.fn();
+  const onOutputComplete = vi.fn();
+  const work = output.speak('Тестовая реплика', { onOutputStart, onOutputComplete });
+  await Promise.resolve();
+  if (phase === 'error') {
+    engine.answer(undefined, 'test TTS failure');
+    await expect(work).rejects.toThrow('test TTS failure');
+  } else {
+    engine.answer({ samples: samples(), sampleRate: 16000 });
+    await Promise.resolve();
+    if (phase !== 'before') meter.port.onmessage?.({ data: { contextTime: 1, firstFrame: 1 } });
+    expect(onOutputComplete).not.toHaveBeenCalled();
+    if (phase === 'complete') source.onended?.();
+    else output.cancel();
+    await work;
+  }
+  expect(onOutputStart).toHaveBeenCalledTimes(phase === 'during' || phase === 'complete' ? 1 : 0);
+  expect(onOutputComplete).toHaveBeenCalledTimes(phase === 'complete' ? 1 : 0);
+  output.dispose();
+});
+
 it.each(['ended', 'cancelled'])('reports audio output only from the meter until the source is %s', async end => {
   const output = create();
   await prepare(output);
@@ -140,6 +164,20 @@ async function prepare(output: PiperSpeechOutput) {
 it('falls back to one thread without isolation and allows 1, 2 and 4 with isolation', () => {
   expect(piperThreads('4', false)).toBe(1);
   expect(['1', '2', '4', '8'].map(value => piperThreads(value, true))).toEqual([1, 2, 4, 1]);
+});
+
+it('uses the user-triggered resume to recover a suspended AudioContext', async () => {
+  const resume = vi.fn();
+  vi.stubGlobal('AudioContext', class {
+    state = 'suspended';
+    audioWorklet = { addModule: vi.fn(async () => {}) };
+    resume = async () => { resume(); this.state = 'running'; };
+    close = async () => {};
+  });
+  const output = create();
+  await output.unlock();
+  expect(resume).toHaveBeenCalledOnce();
+  output.dispose();
 });
 
 it('retries preparation after a failed worker request', async () => {

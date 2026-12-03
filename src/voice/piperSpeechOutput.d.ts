@@ -7,7 +7,8 @@ export class PiperSpeechOutput extends EventTarget {
   prepare(): Promise<{ threads: number; modelReadyMs: number; readyMs: number }>;
   unlock(): Promise<unknown>;
   speak(text: string, options?: { replyId?: string; commandId?: string; split?: boolean; quiet?: boolean;
-    isCurrent?: () => boolean; onOutputStart?: () => void; onPlaybackChange?: (playing: boolean) => void;
+    isCurrent?: () => boolean; onOutputStart?: (graphAt: number) => void; onOutputComplete?: () => void;
+    onPlaybackChange?: (playing: boolean) => void;
     waitForEnd?: boolean; rate?: PiperSpeechRate }): Promise<unknown>;
   cancel(): void;
   dispose(): void;

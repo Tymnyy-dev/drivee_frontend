@@ -63,8 +63,9 @@ const initialDriverState: DriverState = {
 };
 
 const fakeDriver = { driverId: 'test-driver', token: 'test-token_' + 'x'.repeat(24) };
+const fakeService = { driverId: 'driver-701', token: 'test-service_' + 'x'.repeat(24) };
 
-it('routes one Whisper transcript and each assistant reply once, and keeps ordinary text independent', async () => {
+it.each(['driver', 'service'] as const)('routes a single server transcript and each reply in %s mode without resending text', async mode => {
   vi.stubGlobal('WebSocket', TestSocket);
   const bridge = new WsAssistantBridge(vi.fn(), vi.fn());
   const ts = '2026-01-02 10:00:00';
@@ -75,7 +76,9 @@ it('routes one Whisper transcript and each assistant reply once, and keeps ordin
       text: input.text, action: input.action }),
     syncState: vi.fn(), log: vi.fn(), markSkipped: vi.fn(),
   };
-  bridge.connectDriver(fakeDriver, () => ts, () => initialDriverState);
+  const routing = mode === 'service' ? { driver_id: fakeService.driverId } : {};
+  if (mode === 'service') bridge.connectService(fakeService, () => ts, () => initialDriverState);
+  else bridge.connectDriver(fakeDriver, () => ts, () => initialDriverState);
   const socket = TestSocket.latest;
   socket.open('buddee.driver.v1');
   expect(bridge.canStartVoiceAudio()).toBe(false);
@@ -102,20 +105,31 @@ it('routes one Whisper transcript and each assistant reply once, and keeps ordin
   const textFrames = () => socket.send.mock.calls.flatMap(([value]) => typeof value === 'string' ? [JSON.parse(value)] : []);
   await session.start();
   const start = textFrames().find(frame => frame.type === 'audio_start');
-  socket.reply({
+  const started = {
     type: 'audio_started', reply_to_event_id: start.event_id, ts, payload: { max_seconds: 15, max_bytes: 90000 },
-  });
+  };
+  if (mode === 'service') {
+    socket.reply(started);
+    socket.reply({ ...started, driver_id: '701' });
+    expect(session.state.phase).toBe('waiting-start');
+  }
+  socket.reply({ ...started, ...routing });
   await session.stop();
   const end = textFrames().find(frame => frame.type === 'audio_end');
   const transcript = {
-    type: 'transcript', reply_to_event_id: end.event_id, ts,
+    type: 'transcript', reply_to_event_id: end.event_id, ts, ...routing,
     payload: { text: 'Нейтральная фраза', audio_ms: 20, processing_ms: 10 },
   };
   const reply = {
-    type: 'assistant_message', reply_to_event_id: end.event_id, ts,
+    type: 'assistant_message', reply_to_event_id: end.event_id, ts, ...routing,
     payload: { action: 'answer', order_id: null, bid: null, text: 'Ответ', speak: true, has_audio: false, audio_mime: null },
   };
   socket.reply({ ...transcript, reply_to_event_id: 'late' });
+  if (mode === 'service') {
+    socket.reply({ ...transcript, driver_id: '701' });
+    socket.reply({ ...reply, driver_id: '701' });
+    expect(rows).toEqual([]);
+  }
   socket.reply(transcript);
   socket.reply(transcript);
   socket.reply(reply);
@@ -124,6 +138,10 @@ it('routes one Whisper transcript and each assistant reply once, and keeps ordin
   expect(rows.map(row => row.text)).toEqual(['Нейтральная фраза', 'Ответ', 'Продолжение']);
   expect(rows[0]).toMatchObject({ ts, real_ts: receivedAt, speaker: 'driver' });
   expect(textFrames().map(frame => frame.type)).toEqual(['shift_start', 'audio_start', 'audio_end']);
+  for (const frame of textFrames()) expect(frame.driver_id).toBe(routing.driver_id);
+  const binary = socket.send.mock.calls.map(([frame]) => frame).filter(frame => typeof frame !== 'string');
+  expect(binary).toHaveLength(1);
+  expect(Array.from(new Uint8Array(binary[0] as unknown as ArrayBuffer))).toEqual([0, 0, 1, 3, 0xf8, 0xff, 0xfe]);
 
   bridge.onEvent({
     type: 'driver_utterance', event_id: 'separate-text', ts, real_ts: receivedAt, text: 'Обычный текст',
@@ -132,6 +150,7 @@ it('routes one Whisper transcript and each assistant reply once, and keeps ordin
   expect(textFrames().at(-1)?.type).toBe('driver_utterance');
   const exported = serializeLogCsv(rows);
   expect(exported).not.toContain(fakeDriver.token);
+  expect(exported).not.toContain(fakeService.token);
   expect(exported).not.toMatch(/audio_(?:end|start)|255/);
   expect(exported.match(/Нейтральная фраза/g)).toHaveLength(1);
   bridge.discardDriverSession();
@@ -391,7 +410,7 @@ const assistantMessage = {
     speak: false, has_audio: false, audio_mime: null },
 };
 
-function connectedBridge(options: { currentTs?: () => string; economics?: unknown } = {}) {
+function connectedBridge(options: { currentTs?: () => string; economics?: unknown; service?: boolean } = {}) {
   vi.stubGlobal('WebSocket', TestSocket);
   let driverState = initialDriverState;
   const api = {
@@ -406,9 +425,11 @@ function connectedBridge(options: { currentTs?: () => string; economics?: unknow
   const status = vi.fn();
   const bridge = new WsAssistantBridge(status, error, options.economics);
   const connect = () => {
-    bridge.connect('wss://test.invalid/ws/shift', options.currentTs ?? (() => ts), () => driverState);
+    const now = options.currentTs ?? (() => ts);
+    if (options.service) bridge.connectService(fakeService, now, () => driverState);
+    else bridge.connect('wss://test.invalid/ws/shift', now, () => driverState);
     const socket = TestSocket.latest;
-    socket.open();
+    socket.open(options.service ? 'buddee.driver.v1' : '');
     return socket;
   };
   const socket = connect();
@@ -773,6 +794,69 @@ function sentFrames(socket: TestSocket) {
   return socket.send.mock.calls.map(([message]) => JSON.parse(message));
 }
 
+it('scopes service replies, restores the same actor and never retries an uncertain command', () => {
+  let current = ts;
+  const connection = connectedBridge({ service: true, currentTs: () => current });
+  const { socket, bridge, api, error, status } = connection;
+  expect(socket.url).toBe('wss://tymnyy.tw1.ru/ws/shift');
+  expect(socket.protocols).toEqual(['buddee.driver.v1', `bearer.${fakeService.token}`]);
+  recordRecoverySnapshots(connection);
+  const start = sentFrames(socket)[0];
+  expect(start).toMatchObject({ driver_id: 'driver-701', payload: { driver_id: 1 } });
+  expect(sentFrames(socket).map(frame => frame.driver_id)).toEqual(['driver-701', 'driver-701', 'driver-701']);
+  const actor = { driver_id: fakeService.driverId };
+  const reply = { ...assistantMessage, reply_to_event_id: start.event_id, ...actor };
+  socket.reply(assistantMessage);
+  socket.reply({ ...reply, driver_id: '701' });
+  socket.reply({ ...reply, reply_to_event_id: '0:start' });
+  socket.reply({ ...reply, payload: { ...reply.payload, text: fakeService.token } });
+  const escapedEcho = JSON.stringify({ ...reply, payload: { ...reply.payload, text: fakeService.token } })
+    .replace(fakeService.token, '\\u0074' + fakeService.token.slice(1));
+  socket.onmessage?.({ data: escapedEcho });
+  expect(api.say).not.toHaveBeenCalled();
+  socket.reply({ type: 'error', reply_to_event_id: start.event_id, payload: { code: 'invalid_message', message: 'test detail' } });
+  expect(error).toHaveBeenLastCalledWith('Buddee вернул ошибку до определения водителя.');
+  expect(bridge.hasCommandContext()).toBe(true);
+  socket.reply(reply);
+  expect(api.say).toHaveBeenCalledOnce();
+  const channel = bridge.openAudioChannel({ message: () => false, disconnected: vi.fn() });
+  channel.send(JSON.stringify({ type: 'audio_cancel', event_id: 'cancel', ts, payload: {} }));
+  expect(sentFrames(socket).at(-1)).toEqual({ type: 'audio_cancel', event_id: 'cancel', ts, payload: {}, ...actor });
+  socket.send.mockImplementationOnce(() => { throw new Error('Test socket lost after send'); });
+  bridge.onEvent({
+    type: 'driver_utterance', event_id: 'uncertain', ts, text: 'бери', real_ts: ts,
+    active_notification_order_id: 7, last_announced_order_id: null,
+  }, api);
+  expect(status).toHaveBeenLastCalledWith('reconnecting', expect.any(String));
+  expect(error).toHaveBeenLastCalledWith(expect.stringContaining('Результат команды неизвестен'));
+  current = '2026-03-14 18:00:04';
+  vi.advanceTimersByTime(1000);
+  const restored = TestSocket.latest;
+  restored.open('buddee.driver.v1');
+  expect(restored.protocols).toEqual(socket.protocols);
+  expect(sentFrames(restored).map(frame => [frame.type, frame.driver_id, frame.ts])).toEqual([
+    ['shift_start', 'driver-701', current], ['feed_update', 'driver-701', current], ['notification', 'driver-701', ts],
+  ]);
+  socket.reply({ ...reply, payload: { ...reply.payload, text: 'Поздний ответ' } });
+  expect(api.say).toHaveBeenCalledOnce();
+  bridge.connectService({ ...fakeService, driverId: '701' }, () => current, () => initialDriverState);
+  TestSocket.latest.open('buddee.driver.v1');
+  expect(TestSocket.latest.send).not.toHaveBeenCalled();
+  expect(bridge.hasCommandContext()).toBe(false);
+});
+
+it('does not open a socket when a service actor is absent or invalid', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const error = vi.fn();
+  const bridge = new WsAssistantBridge(vi.fn(), error);
+  for (const driverId of ['', 'x\u0000y']) {
+    bridge.connectService({ ...fakeService, driverId }, () => ts, () => initialDriverState);
+  }
+  expect(TestSocket.instances).toHaveLength(0);
+  expect(error).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(error.mock.calls)).not.toContain(fakeService.token);
+});
+
 it('recovers shift, current settings, feed and active notification, without replaying commands', () => {
   const economics = { commissionRate: 0, costPerKm: 0, targetHourlyIncome: 700, additionalCosts: 0 };
   let current = ts;
@@ -858,4 +942,45 @@ it.each(['end', 'reset', 'replace'] as const)('uses only the current generation 
     expect(resumed.send).not.toHaveBeenCalled();
   }
   expect(bridge.isConnected()).toBe(true);
+});
+
+
+it('strips shiftGeneration prefix from reply_to_event_id for proactive notification replies', () => {
+  const marks: { name: string; detail?: unknown }[] = [];
+  vi.spyOn(performance, 'mark').mockImplementation((name, options) => {
+    marks.push({ name: String(name), detail: options?.detail });
+    return undefined as unknown as PerformanceMark;
+  });
+  const { bridge, socket, api } = connectedBridge();
+  const start = { type: 'shift_start' as const, event_id: 'shift_1', ts: '2026-03-14 18:00:00', shift_id: 1, driver_id: 701,
+    driver_zone: null, filters: { min_price: null, max_pickup_m: null, excluded_zones: [] }, passenger_in_car: false };
+  bridge.onEvent(start, api);
+  bridge.onEvent({ type: 'notification', event_id: 'notif_42', ts: '2026-03-14 18:00:05', order_id: 101,
+    driver_zone: null, pickup_m: 300, price: 450, wave: null, ttl_s: 6, order: null }, api);
+  const sent = sentFrames(socket).at(-1)!;
+  expect(sent.event_id).toBe('2:notif_42');
+
+  const reply = (reply_to_event_id: string, text: string, speak: boolean) => socket.reply({
+    type: 'assistant_message', reply_to_event_id, ts: '2026-03-14 18:00:05',
+    payload: { action: 'recommend', order_id: 101, bid: 450, text, speak, has_audio: false, audio_mime: null },
+  });
+  reply('1:notif_42', 'Чужая смена', true);
+  expect(api.say).not.toHaveBeenCalled();
+  reply('2:notif_42', 'Выгодный заказ', true);
+  reply('2:notif_42', 'Только текст', false);
+  expect(api.say).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    action: 'recommend', order_id: 101, speak: true, replyToEventId: 'notif_42',
+  }));
+  expect(api.say).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    speak: false, replyToEventId: 'notif_42',
+  }));
+
+  const detail = (name: string) => marks.filter(mark => mark.name === name).map(mark => mark.detail);
+  expect(detail('buddee.voice.ws-notification-sent').at(-1)).toEqual({ generation: 2 });
+  expect(detail('buddee.voice.ws-assistant-message')).toEqual([
+    { hasReplyTo: true, correlated: false, isNotificationReply: false, speak: true, reason: 'generation-mismatch' },
+    { hasReplyTo: true, correlated: true, isNotificationReply: true, speak: true },
+    { hasReplyTo: true, correlated: true, isNotificationReply: true, speak: false },
+  ]);
+  expect(JSON.stringify(detail('buddee.voice.ws-assistant-message'))).not.toMatch(/notif_|order_id|Выгодный|Чужая/);
 });

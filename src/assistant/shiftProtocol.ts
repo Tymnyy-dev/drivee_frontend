@@ -115,11 +115,11 @@ export function makeShiftMessage(event: ShiftEvent, economics?: DriverEconomics)
   }
 }
 
-export function encodeShiftMessage(message: ClientWsMessage, generation: number): string {
+export function encodeShiftMessage(message: ClientWsMessage, generation: number, actorId?: string): string {
   const event_id = `${generation}:${message.event_id}`;
   requireField([...event_id].length <= 128, 'event_id: превышен предел в 128 символов');
   requireField(validTimestamp(message.ts), 'ts (YYYY-MM-DD HH:mm:ss)');
-  const serialized = JSON.stringify({ ...message, event_id });
+  const serialized = JSON.stringify({ ...message, event_id, ...(actorId === undefined ? {} : { driver_id: actorId }) });
   requireField(new TextEncoder().encode(serialized).length <= 256 * 1024, 'размер сообщения');
   return serialized;
 }

@@ -5,6 +5,7 @@ import type { PlaybackSpeed } from '../types/simulator';
 import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
 import { DEFAULT_WS_URL } from '../assistant/wsConfig';
 import type { RecognitionMode } from '../voice/hybridVoice';
+import { VoiceDiagnostics } from '../components/VoiceDiagnostics';
 
 const speeds: PlaybackSpeed[] = [1, 2, 5, 10];
 const socketLabels: Record<WsConnectionStatus, string> = {
@@ -106,17 +107,25 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
           Распознавание речи
           <select value={sim.recognitionMode} onChange={event => sim.setRecognitionMode(event.target.value as RecognitionMode)}>
             <option value="auto">Авто</option>
-            <option value="whisper">Whisper (сервер)</option>
+            <option value="whisper">Серверное распознавание</option>
             <option value="vosk">Vosk (локально)</option>
           </select>
         </label>}
         {sim.assistantMode === 'ws' && <>
           <p>{DEFAULT_WS_URL}</p>
-          <label className="demo-field">ID водителя
+          <label className="demo-field">Авторизация
+            <select value={sim.wsAuthMode} disabled={sim.contest && sim.isPlaying}
+              onChange={event => sim.setWsAuthMode(event.target.value === 'service' ? 'service' : 'driver')}>
+              <option value="driver">Токен водителя</option>
+              <option value="service">Сервисный токен</option>
+            </select>
+          </label>
+          <label className="demo-field">{sim.wsAuthMode === 'service' ? 'ID серверного водителя' : 'ID водителя'}
             <input autoComplete="off" value={sim.wsCredentials.driverId} disabled={sim.contest && sim.isPlaying}
+              placeholder={sim.wsAuthMode === 'service' && sim.csvDriverId != null ? `Из CSV: ${sim.csvDriverId}` : undefined}
               onChange={event => sim.editWsCredentials('driverId', event.target.value)} />
           </label>
-          <label className="demo-field">Токен водителя
+          <label className="demo-field">{sim.wsAuthMode === 'service' ? 'SERVICE_TOKEN' : 'Токен водителя'}
             <input type="password" autoComplete="off" spellCheck={false} value={sim.wsCredentials.token} disabled={sim.contest && sim.isPlaying}
               onChange={event => sim.editWsCredentials('token', event.target.value)} />
           </label>
@@ -131,7 +140,12 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
             onChange={(event) => sim.setTtlSeconds(Math.max(2, Math.min(30, Number(event.target.value) || 6)))} />
         </label>
       </section>
-      <button className="btn" onClick={sim.exportLogCsv}>Скачать log.csv ({sim.logEntries.length})</button>
+      {!serverReplay && <VoiceDiagnostics />}
+      {sim.contest && <label className="demo-field">Название команды
+        <input value={sim.teamName} onChange={event => sim.setTeamName(event.target.value)} />
+      </label>}
+      <button className="btn" disabled={!sim.canExportLog} onClick={sim.exportLogCsv}>Скачать log.csv ({sim.logEntries.length})</button>
+      {sim.contest && <button className="btn" disabled={!sim.canExportLog} onClick={sim.exportExcelLog}>Скачать копию для Excel</button>}
     </div>
   );
 }

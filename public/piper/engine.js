@@ -58,22 +58,29 @@ async function prepare() {
   engine = {
     session, config,
     async phonemize(text) {
-      // The packaged CLI WASM accumulates state across repeated callMain invocations.
-      // Rotate its instance without reloading the dictionaries or the ONNX session.
-      if (phonemizerCalls === 20) {
+      // The packaged CLI WASM accumulates state across repeated callMain invocations
+      // and can abort with OOM on the second call. Use a fresh WASM instance per call
+      // without reloading the cached dictionaries or the ONNX session, and release it
+      // immediately in finally so an aborted instance is never reused.
+      if (!phonemes) {
         phonemes = await createPhonemizer();
         rotations++;
-        phonemizerCalls = 0;
       }
+      const instance = phonemes;
+      phonemes = null;
       stdout = [];
       phonemizerCalls++;
-      const status = phonemes.callMain([
-        "--espeak_data", "/espeak-ng-data", "--language", config.espeak.voice,
-        "--input", JSON.stringify([{text}]),
-      ]);
-      const ids = stdout.flatMap(item => item.phoneme_ids);
-      if (status !== 0 || !ids.length) throw new Error("Фонемизация не вернула вход модели");
-      return ids;
+      try {
+        const status = instance.callMain([
+          "--espeak_data", "/espeak-ng-data", "--language", config.espeak.voice,
+          "--input", JSON.stringify([{text}]),
+        ]);
+        const ids = stdout.flatMap(item => item.phoneme_ids);
+        if (status !== 0 || !ids.length) throw new Error("Фонемизация не вернула вход модели");
+        return ids;
+      } finally {
+        stdout = [];
+      }
     },
   };
   return {scriptsMs, modelMs, modelCached, threads: ort.env.wasm.numThreads,

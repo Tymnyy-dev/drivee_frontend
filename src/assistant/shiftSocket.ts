@@ -130,7 +130,16 @@ export class ShiftSocket {
     ws.onerror = () => lost('Ошибка соединения с Buddee.');
     ws.onmessage = ({ data }) => {
       if (this.ws !== ws || !this.isReady() || typeof data !== 'string') return;
-      if (request.token && data.includes(request.token)) return;
+      if (request.token) {
+        if (data.includes(request.token)) return;
+        if (data.includes('\\u')) {
+          try {
+            if (JSON.stringify(JSON.parse(data)).includes(request.token)) return;
+          } catch {
+            // The protocol decoder handles malformed messages without exposing raw input.
+          }
+        }
+      }
       this.onMessage(data);
     };
   }

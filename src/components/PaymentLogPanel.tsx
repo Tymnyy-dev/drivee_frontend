@@ -9,6 +9,7 @@ interface PaymentLogPanelProps {
   decisionsByOrder: Record<number, DriverDecision>;
   logCount: number;
   onExportLog: () => void;
+  canExportLog?: boolean;
   mobileHidden: boolean;
 }
 
@@ -17,6 +18,7 @@ export function PaymentLogPanel({
   decisionsByOrder,
   logCount,
   onExportLog,
+  canExportLog = true,
   mobileHidden,
 }: PaymentLogPanelProps) {
   const decisions = Object.values(decisionsByOrder);
@@ -30,7 +32,7 @@ export function PaymentLogPanel({
           <Wallet size={16} style={{ color: 'var(--accent)' }} />
           Оплата и отчёт смены
         </div>
-        <button type="button" className="btn btn-primary btn-chip" onClick={onExportLog}>
+        <button type="button" className="btn btn-primary btn-chip" disabled={!canExportLog} onClick={onExportLog}>
           <Download size={14} />
           Скачать log.csv ({logCount})
         </button>
@@ -57,6 +59,7 @@ export function PaymentLogPanel({
         <button
           type="button"
           className="btn btn-primary zakaz-btn-big"
+          disabled={!canExportLog}
           onClick={onExportLog}
         >
           <Download size={18} />

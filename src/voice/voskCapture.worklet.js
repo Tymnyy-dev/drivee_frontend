@@ -12,6 +12,9 @@ class VoskCapture extends AudioWorkletProcessor {
   lastActivity = null;
   speechDetected = false;
   completeCommand = false;
+  nextMeterFrame = 0;
+  speechSampleFrame = null;
+  meterPeak = 0;
 
   constructor(options) {
     super();
@@ -71,7 +74,10 @@ class VoskCapture extends AudioWorkletProcessor {
     const channel = inputs[0]?.[0];
     if (!channel) return true;
     let energy = 0;
-    for (const sample of channel) energy += sample * sample;
+    for (const sample of channel) {
+      energy += sample * sample;
+      this.meterPeak = Math.max(this.meterPeak, Math.abs(sample));
+    }
     const rms = Math.sqrt(energy / channel.length);
     if (this.adaptive) {
       if (this.updateActivity(rms, currentFrame, channel.length)) {
@@ -90,8 +96,22 @@ class VoskCapture extends AudioWorkletProcessor {
     for (let i = 0; i < channel.length; i++) {
       const sample = channel[i];
       this.buffer[this.offset++] = sample;
-      if (Math.abs(sample) >= 0.025) this.lastSpeechFrame = currentFrame + i;
+      if (Math.abs(sample) >= 0.025) {
+        this.lastSpeechFrame = currentFrame + i;
+        this.speechSampleFrame = this.lastSpeechFrame;
+      }
       if (this.offset === this.buffer.length) this.flush(currentFrame + i + 1);
+    }
+    if (currentFrame >= this.nextMeterFrame) {
+      const activity = this.adaptive ? this.lastActivity : this.lastLoudFrame;
+      this.port.postMessage({ type: 'meter', rms, peak: this.meterPeak,
+        noise: this.adaptive ? this.noise : null,
+        silenceMs: activity === null ? null : Math.max(0, (currentFrame - activity) * 1000 / sampleRate),
+        lastSpeechMs: this.speechSampleFrame === null ? null :
+          Math.max(0, (currentFrame - this.speechSampleFrame) * 1000 / sampleRate),
+        hint: this.adaptive && this.completeCommand });
+      this.meterPeak = 0;
+      this.nextMeterFrame = currentFrame + sampleRate / 4;
     }
     return true;
   }

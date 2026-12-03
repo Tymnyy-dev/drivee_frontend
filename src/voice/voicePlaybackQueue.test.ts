@@ -89,6 +89,28 @@ it('prioritizes an alert over an ordinary recommendation', () => {
   expect(notification.play).toHaveBeenCalledOnce();
 });
 
+it('retains just the latest recommendation during capture and prunes expired alerts', async () => {
+  const queue = new VoicePlaybackQueue();
+  let valid = true;
+  const alert = job('notification', () => valid);
+  const old = job('recommendation');
+  const latest = job('recommendation');
+  const reply = job('reply');
+  queue.setRecording(true);
+  for (const entry of [alert, old, latest, reply]) queue.enqueue(entry);
+  expect(latest.play).not.toHaveBeenCalled();
+  valid = false;
+  queue.refresh();
+  expect(alert.onSkip).toHaveBeenCalledWith('expired-or-replaced');
+  expect(old.onSkip).toHaveBeenCalledWith('replaced-in-queue');
+  queue.setRecording(false);
+  expect(reply.play).toHaveBeenCalledOnce();
+  reply.finish();
+  await Promise.resolve();
+  expect(latest.play).toHaveBeenCalledOnce();
+  expect(alert.play).not.toHaveBeenCalled();
+});
+
 it('pins A even when B becomes visible and rejects expiry and a changed generation', () => {
   const context: VoiceOrderContext = { sessionId: 1, generation: 2, capturedAt: 0,
     order: { orderId: 19, notificationId: 'A' } };

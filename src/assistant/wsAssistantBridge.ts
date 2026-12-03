@@ -5,7 +5,7 @@ import type { ClientWsMessage, DriverEconomics } from '../types/ws';
 import { encodeShiftMessage, makeShiftMessage, shiftEconomics, shiftFilters } from './shiftProtocol';
 import { parseShiftReply } from './shiftReplies';
 import { ShiftSocket, type WsConnectionStatus } from './shiftSocket';
-import { DEFAULT_WS_URL, validateDriverCredentials, type DriverCredentials } from './wsConfig';
+import { DEFAULT_WS_URL, validateDriverCredentials, validateServiceCredentials, type DriverCredentials } from './wsConfig';
 import type { AudioChannel, AudioChannelListener } from './whisperProtocol';
 
 export type { WsConnectionStatus } from './shiftSocket';
@@ -23,6 +23,7 @@ export class WsAssistantBridge implements AssistantPlugin {
   private readonly skippedOrderIds = new Set<number>();
   private readonly recentAssistantMessages = new Set<string>();
   private audioListener?: AudioChannelListener;
+  private actorId?: string;
 
   constructor(
     onStatus: (status: WsConnectionStatus, detail?: string) => void,
@@ -35,17 +36,22 @@ export class WsAssistantBridge implements AssistantPlugin {
       if (detail === undefined) onStatus(status);
       else onStatus(status, detail);
     }, raw => {
+      if (!this.acceptActorReply(raw)) return;
       if (!this.audioListener?.message(raw)) this.receive(raw);
     });
   }
 
   openAudioChannel(listener: AudioChannelListener): AudioChannel {
-    if (this.audioListener || !this.transport.isDriverReady()) throw new Error('Аудиоканал недоступен');
+    if (this.audioListener || !this.transport.isDriverReady() || (this.actorId !== undefined && !this.shift)) {
+      throw new Error('Аудиоканал недоступен');
+    }
     this.audioListener = listener;
     return {
       send: frame => {
         if (this.audioListener !== listener) throw new Error('Аудиоканал закрыт');
-        this.transport.sendAudio(frame);
+        this.transport.sendAudio(typeof frame === 'string' && this.actorId !== undefined
+          ? JSON.stringify({ ...JSON.parse(frame), driver_id: this.actorId })
+          : frame);
       },
       close: () => {
         if (this.audioListener === listener) this.audioListener = undefined;
@@ -68,21 +74,35 @@ export class WsAssistantBridge implements AssistantPlugin {
   }
 
   applyAudioReply(raw: string, audioEventId: string, commandId: string, api: AssistantApi): void {
-    if (!this.audioListener || !this.hasCommandContext()) return;
+    if (!this.audioListener || !this.hasCommandContext() || !this.acceptActorReply(raw)) return;
     this.receive(raw, { audioEventId, commandId, api });
   }
 
   connect(url: string, currentTs: () => string, currentDriverState: () => DriverState): void {
+    if (this.actorId !== undefined) this.discardDriverSession();
     this.transport.connect(url, () => this.prepareRestore(currentTs, currentDriverState));
   }
 
   connectDriver(input: DriverCredentials, currentTs: () => string, currentDriverState: () => DriverState): void {
+    if (this.actorId !== undefined) this.discardDriverSession();
     const credentials = validateDriverCredentials(input);
     if (!credentials) {
       this.disconnect();
       this.onError('Введите ID водителя и токен в допустимом формате.');
       return;
     }
+    this.transport.connect(DEFAULT_WS_URL, () => this.prepareRestore(currentTs, currentDriverState), credentials.token);
+  }
+
+  connectService(input: DriverCredentials, currentTs: () => string, currentDriverState: () => DriverState): void {
+    const credentials = validateServiceCredentials(input);
+    if (!credentials) {
+      this.discardDriverSession();
+      this.onError('Введите допустимый сервисный токен и ID серверного водителя.');
+      return;
+    }
+    if (this.actorId !== credentials.driverId) this.reset();
+    this.actorId = credentials.driverId;
     this.transport.connect(DEFAULT_WS_URL, () => this.prepareRestore(currentTs, currentDriverState), credentials.token);
   }
 
@@ -93,6 +113,7 @@ export class WsAssistantBridge implements AssistantPlugin {
   discardDriverSession(): void {
     this.reset();
     this.transport.disconnect();
+    this.actorId = undefined;
   }
 
   isConnected(): boolean {
@@ -108,8 +129,8 @@ export class WsAssistantBridge implements AssistantPlugin {
       ...this.shift.payload, filters: shiftFilters(filters), passenger_in_car,
     } };
     const generation = this.shiftGeneration;
-    const frames = [encodeShiftMessage(shift, generation)];
-    if (this.feed) frames.push(encodeShiftMessage({ ...this.feed, ts }, generation));
+    const frames = [encodeShiftMessage(shift, generation, this.actorId)];
+    if (this.feed) frames.push(encodeShiftMessage({ ...this.feed, ts }, generation, this.actorId));
 
     const notification = this.notification;
     if (notification) {
@@ -117,13 +138,14 @@ export class WsAssistantBridge implements AssistantPlugin {
       const currentMs = parseCsvTimestampMs(ts);
       if (currentMs >= sentMs && currentMs < sentMs + notification.payload.ttl_s * 1_000) {
         // Preserve the original timestamp so recovery cannot extend the virtual TTL.
-        frames.push(encodeShiftMessage(notification, generation));
+        frames.push(encodeShiftMessage(notification, generation, this.actorId));
       }
     }
     return frames;
   }
 
   reset(): void {
+    if (this.actorId !== undefined) this.retireAudioChannel();
     this.shiftGeneration += 1;
     this.clearSnapshots();
   }
@@ -162,7 +184,7 @@ export class WsAssistantBridge implements AssistantPlugin {
         message.payload.orders = message.payload.orders.filter(order => !this.skippedOrderIds.has(order.order_id));
       }
       const generation = this.shiftGeneration + (message.type === 'shift_start' ? 1 : 0);
-      serialized = encodeShiftMessage(message, generation);
+      serialized = encodeShiftMessage(message, generation, this.actorId);
 
       switch (message.type) {
         case 'shift_start':
@@ -190,6 +212,13 @@ export class WsAssistantBridge implements AssistantPlugin {
     if (this.isConnected()) {
       try {
         this.transport.send(serialized);
+
+        if (event.type === 'notification') {
+          performance.mark('buddee.voice.ws-notification-sent', {
+            detail: { generation: this.shiftGeneration },
+          });
+        }
+
         if (event.type === 'driver_utterance') {
           performance.mark('buddee.voice.ws-sent', { detail: { commandId: event.event_id } });
           return true;
@@ -202,6 +231,21 @@ export class WsAssistantBridge implements AssistantPlugin {
     }
   }
 
+  private acceptActorReply(raw: string): boolean {
+    if (this.actorId === undefined) return true;
+    try {
+      const reply = JSON.parse(raw);
+      if (reply?.driver_id === this.actorId) return true;
+      // Pre-routing backend errors have no actor. Report only a generic diagnostic.
+      if (reply?.type === 'error' && !Object.hasOwn(reply, 'driver_id')) {
+        this.onError('Buddee вернул ошибку до определения водителя.');
+      }
+    } catch {
+      this.onError('Некорректное сообщение от Buddee.');
+    }
+    return false;
+  }
+
   private receive(raw: string, audio?: { audioEventId: string; commandId: string; api: AssistantApi }): void {
     let msg;
     try {
@@ -211,8 +255,23 @@ export class WsAssistantBridge implements AssistantPlugin {
       return;
     }
     if (!msg) return;
-    if (audio ? msg.reply_to_event_id !== audio.audioEventId
-      : msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`)) return;
+    const generationPrefix = `${this.shiftGeneration}:`;
+    const generationMismatch = Boolean(!audio && msg.reply_to_event_id &&
+      !msg.reply_to_event_id.startsWith(generationPrefix));
+    if (audio ? msg.reply_to_event_id !== audio.audioEventId : generationMismatch) {
+      if (generationMismatch && msg.type === 'assistant_message') {
+        performance.mark('buddee.voice.ws-assistant-message', {
+          detail: {
+            hasReplyTo: true,
+            correlated: false,
+            isNotificationReply: false,
+            speak: msg.payload.speak,
+            reason: 'generation-mismatch',
+          },
+        });
+      }
+      return;
+    }
     if (msg.type === 'error') {
       if (this.shift && msg.reply_to_event_id === `${this.shiftGeneration}:${this.shift.event_id}`) {
         this.clearSnapshots();
@@ -235,7 +294,16 @@ export class WsAssistantBridge implements AssistantPlugin {
           if (!oldest.done) this.recentAssistantMessages.delete(oldest.value);
         }
         const { action, order_id, bid, text, speak } = msg.payload;
-        const replyToEventId = audio?.commandId ?? msg.reply_to_event_id?.slice(`${this.shiftGeneration}:`.length);
+        const replyToEventId = audio?.commandId ?? (msg.reply_to_event_id?.startsWith(generationPrefix)
+          ? msg.reply_to_event_id.slice(generationPrefix.length) : undefined);
+        performance.mark('buddee.voice.ws-assistant-message', {
+          detail: {
+            hasReplyTo: Boolean(msg.reply_to_event_id),
+            correlated: true,
+            isNotificationReply: Boolean(replyToEventId?.startsWith('notif_')),
+            speak,
+          },
+        });
         api.say({ action, order_id, bid, text, speak, ts: msg.ts,
           ...(replyToEventId ? { replyToEventId } : {}) });
         break;

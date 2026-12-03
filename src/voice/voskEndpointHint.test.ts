@@ -7,7 +7,8 @@ it.each(['не дальше двух', 'минимальная цена трис
   text => expect(hasCompleteEndpointHint(text)).toBe(false),
 );
 
-it.each(['не дальше двух километров', 'минимальная цена триста рублей', 'сбрось фильтры'])(
+it.each(['не дальше двух километров', 'минимальная цена триста рублей', 'сбрось фильтры',
+  'примени фильтр не больше двух километров', 'показывай заказы от трехсот рублей'])(
   'allows the worklet to request a real final after a complete hint: %s',
   text => expect(hasCompleteEndpointHint(text)).toBe(true),
 );

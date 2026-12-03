@@ -288,6 +288,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
       </div>
       <footer className="buddee-footer">
         {!replay && sim.voiceError && <p role="alert">{sim.voiceError}</p>}
+        {!replay && sim.ttsProblem && <p role="status">{sim.ttsProblem}</p>}
         {!replay && !listening && sim.voiceControl.statusText && <p role="status">{sim.voiceControl.statusText}</p>}
         <button type="button" className="buddee-link" onClick={onBack}>К заказам</button>
         <button type="button" className="buddee-secondary" onClick={onOpenFeed}>Лента заказов</button>

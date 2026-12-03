@@ -6,6 +6,7 @@ interface SpeechJob {
   play: (isCurrent: () => boolean) => Promise<unknown>;
   stop: () => void;
   onSkip: (reason: string) => void;
+  onWait?: () => void;
 }
 
 const priorities: SpeechPriority[] = ['reply', 'notification', 'recommendation'];
@@ -22,12 +23,13 @@ export class VoicePlaybackQueue {
   }
 
   enqueue(job: SpeechJob): void {
-    if (!job.isCurrent() || (this.recording && job.priority === 'recommendation')) {
-      job.onSkip(!job.isCurrent() ? 'stale-before-queue' : 'recording');
+    if (!job.isCurrent()) {
+      job.onSkip('stale-before-queue');
       return;
     }
     this.pending.get(job.priority)?.onSkip('replaced-in-queue');
     this.pending.set(job.priority, job);
+    if (this.recording) job.onWait?.();
     if (this.active && priorities.indexOf(job.priority) < priorities.indexOf(this.active.priority)) {
       this.stopActive('higher-priority');
     }
@@ -36,6 +38,11 @@ export class VoicePlaybackQueue {
 
   refresh(): void {
     if (this.active && !this.active.isCurrent()) this.stopActive('expired-or-replaced');
+    for (const [priority, job] of this.pending) {
+      if (job.isCurrent()) continue;
+      this.pending.delete(priority);
+      job.onSkip('expired-or-replaced');
+    }
     this.drain();
   }
 

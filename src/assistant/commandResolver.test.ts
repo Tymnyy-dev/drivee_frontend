@@ -3,7 +3,23 @@ import { resolveDriverCommand } from './commandResolver';
 import { serializeLogCsv } from '../core/logger';
 import { parseNumber } from './mockFilterCommands';
 
+it.each(['примени фильтр не дальше двух километров сбрось фильтры',
+  'установи максимальную дистанцию подачи две тысячи метров беру',
+  'примени фильтр от трехста рублей все', 'не пропустить'])(
+  'does not apply a partial or negated action for %s',
+  text => expect(resolveDriverCommand(text).status).not.toBe('resolved'),
+);
+
 it.each([
+  ['примени фильтр от трёхсот рублей', { kind: 'price', value: 300 }],
+  ['показывай заказы от трёхсот рублей', { kind: 'price', value: 300 }],
+  ['примени фильтр от трехста рублей', { kind: 'price', value: 300 }],
+  ['примени фильтр не больше двух километров', { kind: 'distance', value: 2000 }],
+  ['не дальше двух километров', { kind: 'distance', value: 2000 }],
+  ['установи максимальную дистанцию подачи две тысячи метров', { kind: 'distance', value: 2000 }],
+  ['пропустить', { kind: 'skip' }],
+  ['пропусти', { kind: 'skip' }],
+  ['бери', { kind: 'accept' }],
   ['из ключи зона тридцать семь', { kind: 'zone', value: 37, exclude: true }],
   ['пассажиров салоне', { kind: 'passenger', enabled: true }],
   ['бери бери', { kind: 'accept', repeated: true }],

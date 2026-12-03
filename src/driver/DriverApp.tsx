@@ -177,7 +177,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
         )}
         {view === 'payment' && (sim.dataset ? (
           <PaymentLogPanel dataset={sim.dataset} decisionsByOrder={sim.decisionsByOrder}
-            logCount={sim.logEntries.length} onExportLog={sim.exportLogCsv} mobileHidden={false} />
+            logCount={sim.logEntries.length} onExportLog={sim.exportLogCsv} canExportLog={sim.canExportLog} mobileHidden={false} />
         ) : <p className="driver-message">Смена не загружена</p>)}
         {view === 'ai' && (showBuddeeFeed ? (
           <BuddeeOrdersScreen orders={buddeeOrders}

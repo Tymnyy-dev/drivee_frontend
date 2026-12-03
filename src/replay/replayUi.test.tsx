@@ -20,12 +20,12 @@ it('keeps CSV playback controls available only in the local demo', () => {
   expect(server).toContain('?replay=csv');
   expect(server).not.toContain('Перемотка смены');
   expect(server).not.toContain('Скорость воспроизведения');
-  expect(server).not.toContain('Whisper (сервер)');
+  expect(server).not.toContain('Серверное распознавание');
   const local = render(false);
   expect(local).toContain('Файлы CSV');
   expect(local).toContain('Перемотка смены');
   expect(local).toContain('Скорость воспроизведения');
-  expect(local).toContain('Whisper (сервер)');
+  expect(local).toContain('Серверное распознавание');
 });
 
 it('shows one start button on Buddee and disables it until the watcher supplies a selection', () => {

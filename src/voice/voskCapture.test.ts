@@ -75,3 +75,29 @@ it('supports manual flushing and leaves early pause detection disabled with zero
   expect(input.events.at(-2)?.samples?.length).toBe(384);
   expect(input.events.at(-1)).toMatchObject({ type: 'flushed', reason: 'manual' });
 });
+
+it.each(['short', 'long', 'internal pause', 'noise'] as const)(
+  'compares production endpoint profiles on identical synthetic quanta: %s', scenario => {
+    const native = capture(0);
+    const adaptive = capture(0, true);
+    for (const input of [native, adaptive]) {
+      input.feed(.006, 35);
+      input.feed(.08, scenario === 'long' ? 130 : 26);
+      if (scenario === 'internal pause') {
+        input.hint(true);
+        input.feed(0, 37); // 296 ms, less than adaptive silence gate
+        expect(input.events.some(event => event.type === 'flushed')).toBe(false);
+        input.feed(.07, 30);
+      }
+      input.hint(true);
+      input.feed(scenario === 'noise' ? .025 : 0, 80);
+      expect(input.events.some(event => event.type === 'meter' && !event.samples)).toBe(true);
+    }
+    expect(native.events.some(event => event.type === 'flushed')).toBe(false);
+    expect(adaptive.events.some(event => event.type === 'flushed')).toBe(scenario !== 'noise');
+    for (const input of [native, adaptive]) {
+      input.stop();
+      expect(input.events.filter(event => event.type === 'flushed')).toHaveLength(1);
+    }
+  },
+);
