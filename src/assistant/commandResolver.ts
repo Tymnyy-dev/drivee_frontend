@@ -51,6 +51,8 @@ const passengerState = new Map<string, boolean>([
   ['пассажир в салоне', true], ['пассажир салоне', true], ['пассажиров салоне', true], ['пассажир сел', true], ['пассажир вышел', false],
   ['включи режим пассажира', true], ['выключи режим пассажира', false],
   ['включи тихий режим', true], ['выключи тихий режим', false],
+  ['включи тихие режим', true], ['включи тихие режима', true],
+  ['выключи тихие режим', false], ['пассажиры вышел', false],
 ]);
 
 function distanceIntent(value: number, unit: string): Intent | undefined {
@@ -165,14 +167,18 @@ export function resolveDriverCommand(raw: string): CommandResolution {
   if (distance) return resolveDistance(distance[1] ?? '');
 
   if (/^(?:сброс|сбрось(?: фильтры)?|покажи все|очисти(?: фильтры)?|убери все ограничения)$/.test(text)) return exact({ kind: 'reset' });
-  const bid = /^(?:ставь|ставка|предложи) (\d+)(?: ?(?:рублей|рубля|рубль|руб|р|₽))?$/.exec(text);
+  const bid = /^(ставь|поставь|ставка|предложи|став) (.+)$/.exec(text);
   if (bid) {
-    const value = parseNumber(bid[1]);
-    return value === undefined ? invalid : exact({ kind: 'bid', value });
-  }
-  const spokenBid = /^ставь (.+)$/.exec(text);
-  if (spokenBid && quantity(withoutPriceUnit(spokenBid[1])) !== undefined) {
-    return { status: 'ambiguous', reason: 'price-or-bid' };
+    // A currency abbreviation can touch digits (500р), but cannot repair a malformed word.
+    const amount = bid[2].replace(/(?: |(?<=\d))(?:рублей|рубля|рубль|руб|р|₽)$/, '');
+    // «От тысячи» has a definite filter value. «Ставь тысячи» has no definite bid.
+    if (/^тысячи(?: |$)/.test(amount)) return invalid;
+    const value = quantity(amount);
+    if (value !== undefined) {
+      if (bid[1] === 'став') return { status: 'ambiguous', reason: 'price-or-bid' };
+      return exact({ kind: 'bid', value });
+    }
+    if (/^\d+$/.test(amount)) return invalid;
   }
   if (/^(?:бери|беру|принимай|принять|давай)(?: заказ)?$/.test(text)) return exact({ kind: 'accept' });
   if (/^бери[ ,]+бери$/.test(text)) return exact({ kind: 'accept', repeated: true });

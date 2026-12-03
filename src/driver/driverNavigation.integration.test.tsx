@@ -959,6 +959,40 @@ async function completeVosk(text: string) {
   });
 }
 
+it.each(['available', 'expired', 'removed', 'ambiguous'] as const)(
+  'checks the captured order at the spoken bid final (%s)', async scenario => {
+    mount();
+    await startCsv();
+    if (scenario === 'removed') act(() => sim.setTtlSeconds(30));
+    const offset = scenario === 'ambiguous' ? 0 : 2_000;
+    act(() => sim.seekTo(sim.timeline!.startMs + offset));
+    expect(sim.activeNotification?.order_id).toBe(offset ? 101 : undefined);
+    click('Buddee');
+    await act(() => sim.prepareVoice());
+    await act(() => sim.toggleMicrophone());
+    if (scenario === 'expired' || scenario === 'removed') {
+      vi.useFakeTimers();
+      try {
+        act(() => sim.play());
+        act(() => vi.advanceTimersByTime(scenario === 'expired' ? 6_080 : 8_080));
+        act(() => sim.pause());
+        expect(sim.activeNotification).toBeNull();
+        expect(sim.feedOrders.some(order => order.order_id === 101)).toBe(scenario === 'expired');
+      } finally { vi.useRealTimers(); }
+    }
+    await completeVosk('Поставь пятьсот');
+    expect(sim.transcript.filter(row => row.text === 'Поставь пятьсот')).toHaveLength(1);
+    if (scenario === 'available') {
+      expect(sim.decisionsByOrder).toEqual({ 101: expect.objectContaining({ decision: 'bid', bid: 500 }) });
+      expect(sim.transcript.filter(row => row.bid === 500 && row.order_id === 101)).toHaveLength(1);
+    } else {
+      expect(sim.decisionsByOrder).toEqual({});
+      expect(sim.transcript.at(-1)?.text).toBe(scenario === 'ambiguous'
+        ? 'Уточните, о каком заказе речь' : 'Исходный заказ уже недоступен');
+    }
+  },
+);
+
 it('shows processing after capture stops and replies only between actual playback signals', async () => {
   await openVosk();
   click('Выключить микрофон');

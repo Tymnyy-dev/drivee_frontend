@@ -29,6 +29,20 @@ it.each([
   ['очисти фильтры', { kind: 'reset' }],
   ['бери', { kind: 'accept' }],
   ['ставь 500', { kind: 'bid', value: 500 }],
+  ['Ставь пятьсот', { kind: 'bid', value: 500 }],
+  ['Поставь пятьсот', { kind: 'bid', value: 500 }],
+  ['Поставь 500 рублей', { kind: 'bid', value: 500 }],
+  ['поставь две тысячи пятьсот тридцать семь рублей', { kind: 'bid', value: 2537 }],
+  ['предложи 520р', { kind: 'bid', value: 520 }],
+  ['ставка 450', { kind: 'bid', value: 450 }],
+  ['включи тихий режим', { kind: 'passenger', enabled: true }],
+  ['выключи тихий режим', { kind: 'passenger', enabled: false }],
+  ['пассажир в салоне', { kind: 'passenger', enabled: true }],
+  ['пассажир вышел', { kind: 'passenger', enabled: false }],
+  ['включи тихие режим', { kind: 'passenger', enabled: true }],
+  ['включи тихие режима', { kind: 'passenger', enabled: true }],
+  ['выключи тихие режим', { kind: 'passenger', enabled: false }],
+  ['пассажиры вышел', { kind: 'passenger', enabled: false }],
   ['пропусти', { kind: 'skip' }],
   ['сколько я заработал?', { kind: 'earnings' }],
 ])('resolves %s', (text, intent) => {
@@ -97,6 +111,20 @@ it.each([
   ['мы обсуждали как принять заказ', 'unknown', {}],
   ['ставь 500 и потом передумай', 'unknown', {}],
   ['случайная речь за окном', 'unknown', {}],
+  ['став пятьсот', 'ambiguous', { reason: 'price-or-bid' }],
+  ['из ключи зону', 'missing', { intent: 'zone', parameter: 'zone' }],
+  ['минимум тельца', 'ambiguous', { reason: 'invalid-parameter' }],
+  ['отмена', 'cancelled', {}],
 ])('does not resolve %s', (text, status, extra) => {
   expect(resolveDriverCommand(text)).toEqual(expect.objectContaining({ status, ...extra }));
+});
+
+it.each([
+  'включи тихий и шайн', 'тихий режим', 'давай то', 'тридцать семь',
+  'выключить все серии шри', 'давай с', 'есть включи зону', 'не даже', 'обмена', 'папа сти',
+  'ставь', 'поставь тельца', 'ставь пятьсот или шестьсот', 'ставь пятьсот шестьсот',
+  'ставь 5.50', 'ставь 9007199254740992', 'ставь пятьсотр',
+  'поставь тысячи рублей', 'ставь тысячи две',
+])('leaves an incomplete or distorted command unresolved: %s', text => {
+  expect(resolveDriverCommand(text).status).not.toBe('resolved');
 });

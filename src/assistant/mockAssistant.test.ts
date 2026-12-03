@@ -85,7 +85,10 @@ it('does not normalize incidental number words or malformed quantities', () => {
   expect(api.syncState).not.toHaveBeenCalled();
 });
 
-it.each(['не бери заказ', 'не исключай зону тридцать семь', 'как принять заказ?', 'есть включи из от', 'ставь 500 если выгодно'])(
+it.each(['не бери заказ', 'не исключай зону тридцать семь', 'как принять заказ?', 'есть включи из от', 'ставь 500 если выгодно',
+  'Не ставь пятьсот', 'Не надо ставить пятьсот', 'Не включай тихий режим', 'Не выключай тихий режим',
+  'А если поставить пятьсот?', 'Сколько будет пятьсот?', 'Пятьсот или шестьсот', 'ставь пятьсот или шестьсот',
+  'ставь', 'поставь тельца', 'минимум тельца', 'не дальше двух', 'давай то', 'тридцать семь', 'став пятьсот'])(
   'does not perform an order or filter operation for %s even with order context',
   (text) => {
     const { api, command } = setup();
@@ -93,6 +96,7 @@ it.each(['не бери заказ', 'не исключай зону тридц�
     command(text, 19);
     expect(api.syncState).not.toHaveBeenCalled();
     expect(api.markSkipped).not.toHaveBeenCalled();
+    expect(api.setSoundEnabled).not.toHaveBeenCalled();
     expect(api.say).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ speak: false }));
   },
 );
@@ -274,7 +278,7 @@ it.each([
   ['минимум тысяча', 'Фильтр от 1000 рублей', { filters: { ...filters, min_price: 1000 } }],
   ['минимум тысяча рублей', 'Фильтр от 1000 рублей', { filters: { ...filters, min_price: 1000 } }],
   ['только тысячи рублей', 'Если нужна минимальная цена, назовите её со словом «от»', null],
-  ['ставь триста', 'Уточните: минимальная цена или ставка на заказ?', null],
+  ['ставь триста', 'Ставлю 300 рублей', { driver_decision: { order_id: 19, decision: 'bid', bid: 300 } }],
 ] as const)('handles physical transcript %s', (text, reply, patch) => {
   const { api, command } = setup();
   api.say.mockClear();
@@ -342,6 +346,19 @@ it('performs one repeated acceptance only against the available pinned order', (
     voiceTarget: { status: 'available', orderId: 19 },
   }, api);
   expect(api.syncState).toHaveBeenCalledExactlyOnceWith({ driver_decision: { order_id: 19, decision: 'accept', bid: null } });
+});
+
+it.each(['available', 'unavailable', 'ambiguous'] as const)('bids only on an available pinned voice target (%s)', status => {
+  const { api, mock } = setup();
+  mock.onEvent({ type: 'driver_utterance', ts, event_id: 'voice', real_ts: ts, text: 'Поставь пятьсот',
+    active_notification_order_id: 20, last_announced_order_id: 20,
+    voiceTarget: { status, orderId: status === 'ambiguous' ? null : 19 },
+  }, api);
+  if (status === 'available') {
+    expect(api.syncState).toHaveBeenCalledExactlyOnceWith({ driver_decision: { order_id: 19, decision: 'bid', bid: 500 } });
+  } else {
+    expect(api.syncState).not.toHaveBeenCalled();
+  }
 });
 
 it('processes a global filter independently of an unavailable voice target', () => {
