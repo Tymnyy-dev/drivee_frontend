@@ -1,5 +1,18 @@
 const TS_REGEX = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/;
 
+export function validTimestamp(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return false;
+  const iso = value.replace(' ', 'T') + '.000Z';
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString() === iso;
+}
+
+/** Canonical wall-clock seconds shared by CSV order rows and their observing events. */
+export function csvOrderTimestamp(value: string | undefined): string | null {
+  const timestamp = value?.trim().replace('T', ' ');
+  return timestamp && validTimestamp(timestamp) ? timestamp : null;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }

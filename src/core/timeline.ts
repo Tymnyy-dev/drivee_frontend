@@ -1,7 +1,7 @@
-import type { LoadedShiftDataset, OrderPublicData } from '../types/dataset';
+import type { LoadedShiftDataset, SmartNotificationRow } from '../types/dataset';
 import type { TimelineEvent } from '../types/simulator';
 import type { OrderSnapshot } from '../types/ws';
-import { parseCsvTimestampMs } from './time';
+import { csvOrderTimestamp, parseCsvTimestampMs } from './time';
 
 export interface TimelineBuildResult {
   events: TimelineEvent[];
@@ -71,9 +71,18 @@ export function buildTimeline(dataset: LoadedShiftDataset): TimelineBuildResult 
 export function enrichOrder(
   orderId: number,
   pickupM: number | null,
-  ordersById: Map<number, OrderPublicData>
+  ordersById: LoadedShiftDataset['ordersById'],
+  eventTs: string,
 ): OrderSnapshot {
-  const order = ordersById.get(orderId);
+  const history = ordersById.get(orderId);
+  let latest = '';
+  const cutoff = csvOrderTimestamp(eventTs);
+  if (history && cutoff) {
+    for (const created of history.keys()) {
+      if (created <= cutoff && created > latest) latest = created;
+    }
+  }
+  const order = history?.get(latest);
   if (!order) {
     return {
       order_id: orderId,
@@ -97,6 +106,14 @@ export function enrichOrder(
     passenger_price: order.passenger_price,
     recommended_price: order.recommended_price,
     created_ts: order.created_ts,
+  };
+}
+
+export function notificationOrder(row: SmartNotificationRow, dataset: LoadedShiftDataset): OrderSnapshot {
+  return {
+    ...enrichOrder(row.order_id, row.pickup_m, dataset.ordersById, row.sent_ts),
+    pickup_duration_s: row.pickup_duration_s,
+    passenger_price: row.price,
   };
 }
 

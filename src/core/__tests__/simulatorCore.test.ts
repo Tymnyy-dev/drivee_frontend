@@ -40,7 +40,7 @@ describe('csvLoader', () => {
     });
 
     expect(dataset.isFinalLike).toBe(false);
-    const order = dataset.ordersById.get(101) as unknown as Record<string, unknown>;
+    const order = dataset.ordersById.get(101)!.get('2026-03-14 17:59:50') as unknown as Record<string, unknown>;
     expect(order.status).toBeUndefined();
     expect(order.final_price).toBeUndefined();
     expect(order.cancel_ts).toBeUndefined();

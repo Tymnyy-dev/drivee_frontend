@@ -48,7 +48,7 @@ export interface LoadedShiftDataset {
   selectedShift: ShiftRow;
   snapshots: FeedSnapshotRow[];
   notifications: SmartNotificationRow[];
-  ordersById: Map<number, OrderPublicData>;
+  ordersById: Map<number, Map<string, OrderPublicData | null>>;
   isFinalLike: boolean;
   warnings: string[];
 }

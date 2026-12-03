@@ -123,9 +123,9 @@ it('preserves CSV nulls and pickup positions, with mock playback and no fabricat
       '2,,,0,0,,,\n',
   });
   const snapshot = dataset.snapshots[0];
-  const orders = snapshot.order_ids.map((id, index) => enrichOrder(id, snapshot.pickup_m[index], dataset.ordersById));
+  const orders = snapshot.order_ids.map((id, index) => enrichOrder(id, snapshot.pickup_m[index], dataset.ordersById, snapshot.ts));
   expect(orders[0].pickup_m).toBeNull();
-  expect(orders[1]).toMatchObject({ pickup_m: 0, to_zone: 0, trip_distance_m: 0,
+  expect(orders[1]).toMatchObject({ pickup_m: 0, to_zone: null, trip_distance_m: null,
     trip_duration_s: null, passenger_price: null, created_ts: null });
   expect(orders[2].pickup_m).toBe(300);
   expect(dataset.notifications[0].price).toBeNull();
@@ -135,5 +135,5 @@ it('preserves CSV nulls and pickup positions, with mock playback and no fabricat
   const api = { say: vi.fn(), log: vi.fn(), syncState: vi.fn(), markSkipped: vi.fn() };
   mock.onEvent({ ...start, filters: { ...filters, excluded_zones: [] } }, api);
   mock.onEvent({ ...feed, orders }, api);
-  expect(api.say).toHaveBeenCalledWith(expect.objectContaining({ order_id: 2 }));
+  expect(api.say).not.toHaveBeenCalledWith(expect.objectContaining({ order_id: 2 }));
 });

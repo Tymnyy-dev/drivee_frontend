@@ -7,7 +7,7 @@ import { loadCsvFilesFromFileList, loadSampleShiftDataset } from '../core/csvLoa
 import { mergeDriverState, type DriverState } from '../core/driverState';
 import { downloadLogCsv } from '../core/logger';
 import { formatRealTs, formatVirtualTs } from '../core/time';
-import { buildTimeline, diffOrderIds, enrichOrder } from '../core/timeline';
+import { buildTimeline, diffOrderIds, enrichOrder, notificationOrder } from '../core/timeline';
 import type { LoadedShiftDataset } from '../types/dataset';
 import type {
   ActiveNotification,
@@ -484,7 +484,10 @@ export function useShiftSimulator() {
         const snap = event.snapshot;
         const orders: OrderSnapshot[] = snap.order_ids.map((id, idx) => {
           const pickupM = snap.pickup_m[idx] ?? null;
-          const enriched = { ...enrichOrder(id, pickupM, currentDs.ordersById), pickup_duration_s: snap.pickup_duration_s?.[idx] };
+          const enriched = {
+            ...enrichOrder(id, pickupM, currentDs.ordersById, snap.ts),
+            pickup_duration_s: snap.pickup_duration_s?.[idx],
+          };
           ordersByIdRef.current.set(id, enriched);
           return enriched;
         });
@@ -538,7 +541,7 @@ export function useShiftSimulator() {
       if (event.kind === 'notification') {
         const n = event.notification;
         if (assistantModeRef.current === 'ws' && decisionsRef.current[n.order_id]?.decision === 'skip') return;
-        const enriched = { ...enrichOrder(n.order_id, n.pickup_m, currentDs.ordersById), pickup_duration_s: n.pickup_duration_s };
+        const enriched = notificationOrder(n, currentDs);
         ordersByIdRef.current.set(n.order_id, enriched);
 
         const ttl = ttlSecondsRef.current;
@@ -554,7 +557,7 @@ export function useShiftSimulator() {
           sentTsMs: event.tsMs,
           expiresAtMs: event.tsMs + ttl * 1000,
           ttlSeconds: ttl,
-          order: currentDs.ordersById.has(n.order_id) ? enriched : null,
+          order: enriched.created_ts || n.pickup_duration_s != null ? enriched : null,
         };
         setActiveNotification(notifState);
         if (assistantModeRef.current === 'mock') performance.mark('buddee.voice.notification-received', {
@@ -799,7 +802,7 @@ export function useShiftSimulator() {
           const expiresAtMs = ev.tsMs + ttl * 1000;
           if (clamped < expiresAtMs) {
             const n = ev.notification;
-            const enriched = { ...enrichOrder(n.order_id, n.pickup_m, dataset.ordersById), pickup_duration_s: n.pickup_duration_s };
+            const enriched = notificationOrder(n, dataset);
             ordersByIdRef.current.set(n.order_id, enriched);
             latestNotif = {
               eventId: ev.id,
@@ -813,7 +816,7 @@ export function useShiftSimulator() {
               sentTsMs: ev.tsMs,
               expiresAtMs,
               ttlSeconds: ttl,
-              order: dataset.ordersById.has(n.order_id) ? enriched : null,
+              order: enriched.created_ts || n.pickup_duration_s != null ? enriched : null,
             };
           } else {
             latestNotif = null;
@@ -874,7 +877,7 @@ export function useShiftSimulator() {
         }
       } else {
         const notificationOrder = latestNotif && {
-          ...(latestNotif.order ?? enrichOrder(latestNotif.order_id, latestNotif.pickup_m, dataset.ordersById)),
+          ...(latestNotif.order ?? enrichOrder(latestNotif.order_id, latestNotif.pickup_m, dataset.ordersById, latestNotif.sentTs)),
           passenger_price: latestNotif.price,
         };
         mockAssistantRef.current.restoreOrders(latestFeed?.orders ?? [], notificationOrder);

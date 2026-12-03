@@ -6,7 +6,7 @@ import type {
   ShiftRow,
   SmartNotificationRow,
 } from '../types/dataset';
-import { parseCsvTimestampMs } from './time';
+import { csvOrderTimestamp, parseCsvTimestampMs } from './time';
 
 export interface CsvTextBundle {
   shifts: string;
@@ -167,19 +167,27 @@ export function parseCsvBundle(
     })
     .filter((item): item is SmartNotificationRow => item !== null);
 
-  const ordersById = new Map<number, OrderPublicData>();
+  const ordersById = new Map<number, Map<string, OrderPublicData | null>>();
   for (const r of ordersParsed.rows) {
     const orderId = parseRequiredInt(r.order_id, 'order_id', 'orders.csv');
-    ordersById.set(orderId, {
+    const created = csvOrderTimestamp(r.created_ts);
+    if (!created) continue;
+    const order: OrderPublicData = {
       order_id: orderId,
-      created_ts: r.created_ts?.trim() || null,
+      created_ts: created,
       from_zone: parseOptionalInt(r.from_zone),
       to_zone: parseOptionalInt(r.to_zone),
       trip_distance_m: parseOptionalInt(r.trip_distance_m),
       trip_duration_s: parseOptionalInt(r.trip_duration_s),
       passenger_price: parseOptionalInt(r.passenger_price),
       recommended_price: parseOptionalInt(r.recommended_price),
-    });
+    };
+    const history = ordersById.get(orderId) ?? new Map<string, OrderPublicData | null>();
+    // Tied, conflicting rows have no reliable relative order in this CSV format.
+    const previous = history.get(created);
+    if (previous === undefined) history.set(created, order);
+    else if (previous && JSON.stringify(previous) !== JSON.stringify(order)) history.set(created, null);
+    ordersById.set(orderId, history);
   }
 
   const hasFutureColumns =

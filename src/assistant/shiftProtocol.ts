@@ -1,5 +1,7 @@
 import type { AssistantBusEvent } from '../types/simulator';
 import type { ClientWsMessage, DriverEconomics, DriverFilters, OrderSnapshot } from '../types/ws';
+import { validTimestamp } from '../core/time';
+export { validTimestamp } from '../core/time';
 
 const MAX_INT32 = 2_147_483_647;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
@@ -16,13 +18,6 @@ function integer(value: unknown, min = 0, max = MAX_INT32): value is number {
 
 function nullableInteger(value: unknown, max = MAX_INT32): value is number | null {
   return value === null || integer(value, 0, max);
-}
-
-export function validTimestamp(value: unknown): boolean {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return false;
-  const iso = value.replace(' ', 'T') + '.000Z';
-  const date = new Date(iso);
-  return Number.isFinite(date.getTime()) && date.toISOString() === iso;
 }
 
 export function shiftFilters(filters: unknown): DriverFilters {

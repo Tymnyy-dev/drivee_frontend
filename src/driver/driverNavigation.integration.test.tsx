@@ -8,6 +8,10 @@ import { SimulatorProvider, useSimulator } from '../simulation/SimulatorProvider
 import type { VoiceInputCallbacks } from '../voice/voiceInput';
 import type { VoskVoiceState } from '../voice/voskVoiceInput';
 import { DriverApp } from './DriverApp';
+import shifts from '../../public/sample-shift/shifts.csv?raw';
+import orders from '../../public/sample-shift/orders.csv?raw';
+import feed_snapshots from '../../public/sample-shift/feed_snapshots.csv?raw';
+import smart_notifications from '../../public/sample-shift/smart_notifications.csv?raw';
 
 vi.mock('../core/csvLoader', async importOriginal => ({
   ...await importOriginal<typeof import('../core/csvLoader')>(), loadSampleShiftDataset: vi.fn(),
@@ -197,6 +201,135 @@ it('keeps ordinary orders reachable when the snapshot has no recommendations', a
   expect(feed()?.querySelector('[aria-label="Заказ #101"]')).not.toBeNull();
 });
 
+it('keeps the observed pickup for 106 without exposing its future price to cards or the WS feed', async () => {
+  const sample = parseCsvBundle({ shifts, orders, feed_snapshots, smart_notifications });
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(sample);
+  mount();
+  await startCsv(true);
+  act(() => sim.seekTo(sim.timeline!.startMs + 52_000));
+  const frame = MockSocket.instance.messages().filter(message => message.type === 'feed_update').at(-1);
+  const expected = { order_id: 106, pickup_m: 1420, created_ts: null, passenger_price: null };
+  expect(frame.payload.orders[1]).toMatchObject(expected);
+  expect(sim.feedOrders[1]).toMatchObject({ ...expected, recommended_price: null });
+});
+
+it.each([1, 2, 5, 10] as const)('replays every sample feed and notification at %sx without future details', async speed => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(parseCsvBundle({ shifts, orders, feed_snapshots, smart_notifications }));
+  mount();
+  await startCsv(true);
+  vi.useFakeTimers();
+  try {
+    act(() => { sim.setSpeed(speed); sim.play(); });
+    act(() => vi.advanceTimersByTime(75_000 / speed));
+    const messages = MockSocket.instance.messages();
+    const feeds = messages.filter(message => message.type === 'feed_update');
+    expect(feeds.map(frame => frame.payload.orders.map((order: { order_id: number }) => order.order_id)))
+      .toEqual([[101, 102], [101, 102, 103], [101, 103, 104], [], [105, 106]]);
+    const prices = [220, 430, 560, 310, 250];
+    for (const frame of feeds) {
+      for (const card of frame.payload.orders) {
+        if (card.order_id === 106) expect(card).toMatchObject({ passenger_price: null, created_ts: null });
+        else {
+          expect(card.passenger_price).toBe(prices[card.order_id - 101]);
+          expect(card.created_ts <= frame.ts).toBe(true);
+        }
+      }
+    }
+    expect(messages.filter(m => m.type === 'notification').map(m => [m.payload.order_id, m.payload.order.created_ts, m.payload.price]))
+      .toEqual([[103, '2026-03-14 18:00:11', 560], [106, '2026-03-14 18:00:54', 720]]);
+  } finally { vi.useRealTimers(); }
+});
+
+function temporalSample(rows: string[]) {
+  return parseCsvBundle({
+    shifts: 'shift_id,driver_id,shift_start\n1,10,' + ts,
+    feed_snapshots: 'shift_id,driver_id,ts,driver_zone,radius_m,order_ids,pickup_m\n1,10,' + ts +
+      ',5,2000,847,400\n1,10,2026-03-14 18:00:12,5,2000,847,500',
+    smart_notifications: 'shift_id,driver_id,order_id,sent_ts,driver_zone,price,pickup_m,wave\n1,10,847,2026-03-14 18:00:02,5,321,350,1',
+    orders: [orders.split('\n')[0].trim(), ...rows].join('\n'),
+  });
+}
+
+it.each([
+  ['2026-03-14 18:00:01', null],
+  [ts, 900],
+  ['2026-03-14 17:59:59', 900],
+  ['', null],
+  ['no-date', null],
+  ['2026-02-30 00:00:00', null],
+] as const)('limits mock prices, recommendations and acceptance for creation time "%s"', async (created, price) => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(temporalSample([`847,${created},1,2,3000,420,900,910`]));
+  mount();
+  await startCsv();
+  expect(sim.feedOrders[0]).toMatchObject({ order_id: 847, pickup_m: 400, passenger_price: price });
+  expect(sim.transcript.some(entry => entry.action === 'recommend' && entry.order_id === 847)).toBe(price !== null);
+  act(() => { sim.sendDriverText('бери', undefined, 847); });
+  expect(sim.decisionsByOrder[847]?.bid).toBe(price);
+});
+
+it('selects dated rows independently of file order and omits ambiguous tied details', async () => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(temporalSample([
+    '847,2026-03-14 18:00:12,1,2,6000,500,700,750',
+    `847,${ts},1,2,3000,420,300,350`,
+    '847,,1,2,9999,999,999,999',
+  ]));
+  mount();
+  await startCsv(true);
+  const seek = (seconds: number) => act(() => sim.seekTo(sim.timeline!.startMs + seconds * 1000));
+  seek(12);
+  expect(sim.feedOrders[0].passenger_price).toBe(700);
+  seek(1);
+  expect(sim.feedOrders[0].passenger_price).toBe(300);
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(temporalSample([
+    `847,${ts},1,2,3000,420,300,350`, `847,${ts},1,2,3000,420,999,999`,
+  ]));
+  await act(() => sim.loadSampleShift());
+  seek(0);
+  expect(sim.feedOrders[0].passenger_price).toBeNull();
+});
+
+it('uses the notification price for a mock action before the order details become visible', async () => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(temporalSample(['847,2026-03-14 18:00:03,1,2,3000,420,999,999']));
+  mount();
+  await startCsv();
+  vi.useFakeTimers();
+  try {
+    act(() => sim.play());
+    act(() => vi.advanceTimersByTime(4500));
+    act(() => sim.pause());
+    expect(sim.activeNotification).toMatchObject({ order_id: 847, price: 321, order: null });
+    expect(sim.transcript.find(entry => entry.action === 'recommend' && entry.order_id === 847)?.bid).toBe(321);
+    expect(sim.feedOrders[0].passenger_price).toBeNull();
+    act(() => { sim.sendDriverText('бери', undefined, 847); });
+    expect(sim.decisionsByOrder[847]?.bid).toBe(321);
+  } finally { vi.useRealTimers(); }
+});
+
+it('restores observed notification fields and a redacted feed after a disconnect across creation time', async () => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(temporalSample(['847,2026-03-14 18:00:03,1,2,3000,420,999,999']));
+  mount();
+  await startCsv(true);
+  act(() => sim.seekTo(sim.timeline!.startMs + 4000));
+  const assertRestored = () => {
+    const frames = MockSocket.instance.messages();
+    expect(frames.filter(m => m.type === 'feed_update').at(-1).payload.orders[0])
+      .toMatchObject({ order_id: 847, pickup_m: 400, passenger_price: null, created_ts: null });
+    expect(frames.filter(m => m.type === 'notification').at(-1)).toMatchObject({
+      ts: '2026-03-14 18:00:02', payload: { order_id: 847, price: 321, pickup_m: 350, order: null },
+    });
+  };
+  assertRestored();
+  vi.useFakeTimers();
+  try {
+    const previous = MockSocket.instance;
+    act(() => previous.onclose?.());
+    act(() => vi.advanceTimersByTime(1200));
+    expect(MockSocket.instance).not.toBe(previous);
+    act(() => MockSocket.instance.open());
+    assertRestored();
+  } finally { vi.useRealTimers(); }
+});
+
 async function startCsv(ws = false) {
   await act(() => sim.loadSampleShift());
   if (ws) {
@@ -213,9 +346,9 @@ async function startCsv(ws = false) {
 }
 
 it('shows ordinary Drivee cards in snapshot order and highlights only recommendations from the existing feed', async () => {
-  const secondOrder = { ...fixture.ordersById.get(101)!, order_id: 102, passenger_price: 380 };
+  const secondOrder = { ...fixture.ordersById.get(101)!.get(ts)!, order_id: 102, passenger_price: 380 };
   const mixed = {
-    ...fixture, ordersById: new Map([...fixture.ordersById, [102, secondOrder]]),
+    ...fixture, ordersById: new Map([...fixture.ordersById, [102, new Map([[ts, secondOrder]])]]),
     snapshots: fixture.snapshots.map((row, index) => index === 0 ? {
       ...row, order_ids: [102, 101], pickup_m: [1800, 400],
     } : row),

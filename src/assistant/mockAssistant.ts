@@ -120,7 +120,7 @@ export class MockAssistant implements AssistantPlugin {
         const orderSnapshot: OrderSnapshot = event.order ?? {
           order_id: event.order_id,
           pickup_m: event.pickup_m,
-          from_zone: event.driver_zone,
+          from_zone: null,
           to_zone: null,
           trip_distance_m: null,
           trip_duration_s: null,
@@ -198,9 +198,10 @@ export class MockAssistant implements AssistantPlugin {
         skipped.push({ order_id: order.order_id, reason });
         continue;
       }
-      if (order.pickup_m != null && !this.announcedOrderIds.has(order.order_id)) {
-        const price = order.passenger_price ?? 0;
-        const distKm = Math.max(1, ((order.trip_distance_m ?? 3000) + order.pickup_m) / 1000);
+      if (order.pickup_m != null && order.trip_distance_m != null && order.passenger_price != null &&
+          !this.announcedOrderIds.has(order.order_id)) {
+        const price = order.passenger_price;
+        const distKm = Math.max(1, (order.trip_distance_m + order.pickup_m) / 1000);
         const score = price / distKm;
         if (score > bestScore) {
           bestScore = score;
