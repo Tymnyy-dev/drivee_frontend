@@ -19,7 +19,7 @@ export function BottomNav({ activeView, isListening, onSelectView }: BottomNavPr
   return (
     <nav className="driver-nav" aria-label="Нижняя навигация">
       {tabs.map(({ view, label, asset }) => (
-        <button key={view} className={`driver-tab driver-tab-${asset}`}
+        <button key={view} type="button" className={`driver-tab driver-tab-${asset}`}
           aria-current={activeView === view ? 'page' : undefined}
           aria-label={view === 'ai' && isListening ? 'Buddee слушает' : label}
           onClick={() => onSelectView(view)}>

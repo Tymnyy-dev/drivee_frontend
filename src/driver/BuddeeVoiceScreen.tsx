@@ -40,7 +40,7 @@ export function BuddeeVoiceScreen({ onBack, onOverview, onEndShift }: {
       </div>
       <h1 id="buddee-listening-title" role="status">{title}</h1>
       {status && <p className="buddee-listening-mic-status">{status}</p>}
-      {caption && <div className="buddee-listening-transcript" aria-live="polite">
+      {caption && <div className="buddee-listening-transcript" role="region" aria-label={caption} tabIndex={0} aria-live="polite">
         <small>{caption}</small>
         {detail && <p>{detail}</p>}
       </div>}

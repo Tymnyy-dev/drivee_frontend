@@ -18,8 +18,8 @@ export function OrderDetailModal({
   actions,
   onClose,
 }: OrderDetailModalProps) {
-  const basePrice = order.passenger_price ?? order.recommended_price ?? 300;
-  const higherBid = basePrice + 50;
+  const basePrice = order.passenger_price ?? order.recommended_price;
+  const higherBid = basePrice == null ? null : basePrice + 50;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -87,19 +87,21 @@ export function OrderDetailModal({
                 onClose();
               }}
             >
-              Принять за {basePrice} ₽
+              {order.passenger_price == null ? 'Принять заказ' : `Принять за ${order.passenger_price} ₽`}
             </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button
                 type="button"
                 className="btn"
+                disabled={higherBid == null}
                 onClick={() => {
+                  if (higherBid == null) return;
                   actions.bid(higherBid);
                   onClose();
                 }}
               >
-                Ставить {higherBid} ₽
+                {higherBid == null ? 'Ставка недоступна' : `Ставить ${higherBid} ₽`}
               </button>
               <button
                 type="button"

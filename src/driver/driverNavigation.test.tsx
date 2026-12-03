@@ -17,7 +17,8 @@ describe('driver navigation baseline', () => {
       expect(markup).toContain('aria-label="Приоритет"');
       expect(markup).toContain('aria-label="Оплата"');
       expect(markup).toContain('aria-label="Buddee"');
-      expect(markup).toContain('aria-label="Категории заказов"');
+      expect(markup).toContain('aria-label="Лента Drivee"');
+      expect(markup).toContain('Ожидаем снимок ленты');
       expect(markup).not.toContain('aria-label="Управление симуляцией"');
     }
   });

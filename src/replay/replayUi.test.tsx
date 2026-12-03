@@ -99,12 +99,20 @@ it('shows an empty server snapshot and keeps historical details read-only', () =
         panelOpen={false} onTogglePanel={vi.fn()} onSelectOrder={vi.fn()} />
     </SimulatorProvider>,
   );
-  expect(empty).toContain('Все (0)');
+  expect(empty).toContain('Пока нет заказов');
+  expect(empty).toContain('В текущем снимке ленты заказов нет.');
   const modal = renderToStaticMarkup(<OrderDetailModal order={order} onClose={vi.fn()} />);
   expect(modal).toContain('Исторический заказ доступен только для просмотра.');
   expect(modal).not.toMatch(/Принять|Ставить|Пропустить|300 ₽/);
-  const local = renderToStaticMarkup(<OrderDetailModal order={{ ...order, order_id: 12, from_zone: 1, to_zone: null }}
+  const local = renderToStaticMarkup(<OrderDetailModal order={{ ...order, order_id: 12, from_zone: 1,
+    to_zone: null, passenger_price: 500 }}
     onClose={vi.fn()} actions={{ accept: vi.fn(), bid: vi.fn(), skip: vi.fn() }} />);
   expect(local).toMatch(/Принять за 500 ₽/);
   expect(local).toContain('Пропустить');
+  const unknownPrice = renderToStaticMarkup(<OrderDetailModal order={{ ...order, order_id: 12, from_zone: 1,
+    to_zone: null, recommended_price: null }} onClose={vi.fn()}
+    actions={{ accept: vi.fn(), bid: vi.fn(), skip: vi.fn() }} />);
+  expect(unknownPrice).toContain('Принять заказ');
+  expect(unknownPrice).toMatch(/disabled="">Ставка недоступна/);
+  expect(unknownPrice).not.toMatch(/300 ₽|350 ₽/);
 });

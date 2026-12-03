@@ -15,6 +15,8 @@ interface FeedPanelProps {
   sourceTs?: string;
   recommendedIds?: ReadonlySet<number>;
   demoRecommendations?: boolean;
+  drivee?: boolean;
+  recommendationPrices?: Readonly<Record<number, number | null>>;
   onSelectOrder: (order: FeedOrder) => void;
   mobileHidden: boolean;
 }
@@ -31,6 +33,8 @@ export function FeedPanel({
   sourceTs,
   recommendedIds,
   demoRecommendations,
+  drivee = false,
+  recommendationPrices,
   onSelectOrder,
   mobileHidden,
 }: FeedPanelProps) {
@@ -47,12 +51,13 @@ export function FeedPanel({
   }, [orders, pill, skippedIds]);
 
   return (
-    <section className={`panel ${mobileHidden ? 'mobile-hidden' : ''}`}>
+    <section className={`panel${drivee ? ' feed-panel-drivee' : ''}${mobileHidden ? ' mobile-hidden' : ''}`} aria-label="Заказы в снимке">
       {sourceTs && <time className="filter-pill" dateTime={sourceTs}>{sourceTs.replace('T', ' ')}</time>}
       <div className="filter-pills-row">
         <button
           type="button"
           className={`filter-pill ${pill === 'all' ? 'active' : ''}`}
+          aria-pressed={pill === 'all'}
           onClick={() => setPill('all')}
         >
           Все ({orders.length})
@@ -60,6 +65,7 @@ export function FeedPanel({
         {skippedIds && <button
           type="button"
           className={`filter-pill ${pill === 'visible' ? 'active' : ''}`}
+          aria-pressed={pill === 'visible'}
           onClick={() => setPill('visible')}
         >
           Подходящие
@@ -67,6 +73,7 @@ export function FeedPanel({
         <button
           type="button"
           className={`filter-pill ${pill === 'nearby' ? 'active' : ''}`}
+          aria-pressed={pill === 'nearby'}
           onClick={() => setPill('nearby')}
         >
           Рядом ≤ 1.5 км
@@ -84,21 +91,23 @@ export function FeedPanel({
 
       <div className="panel-body">
         {visibleOrders.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: 14, textAlign: 'center', padding: 32 }}>
-            В текущем снимке ленты заказов нет.
+          <div className="feed-no-results" role="status">
+            {drivee ? 'По выбранному фильтру заказов нет.' : 'В текущем снимке ленты заказов нет.'}
           </div>
         ) : (
           <div className="feed-list">
-            {visibleOrders.map((order) => {
+            {visibleOrders.map((order, index) => {
               const localId = typeof order.order_id === 'number' ? order.order_id : undefined;
               const decision = localId === undefined ? undefined : decisionsByOrder[localId];
               const isSkipped = (localId !== undefined && skippedIds?.has(localId)) || decision?.decision === 'skip';
               const isTaken = decision?.decision === 'accept' || decision?.decision === 'bid';
               const isRecommended = localId !== undefined && recommendedIds?.has(localId) && !decision && !isSkipped;
+              const recommendedPrice = drivee
+                ? isRecommended ? recommendationPrices?.[localId] ?? null : null
+                : order.recommended_price;
 
-              return (
-                <BlurFade key={order.order_id} delay={Math.min(visibleOrders.indexOf(order) * 0.035, 0.2)}>
-                  <button
+              const card = (
+                <button
                   key={order.order_id}
                   type="button"
                   className={`feed-row ${isTaken ? 'accepted' : ''} ${
@@ -107,9 +116,9 @@ export function FeedPanel({
                   onClick={() => onSelectOrder(order)}
                 >
                   <div className="zone-avatar-col">
-                    <div className="zone-avatar">Z{order.from_zone ?? '?'}</div>
+                    <div className="zone-avatar" aria-hidden="true">Z{order.from_zone ?? '—'}</div>
                     <div className="zone-submeta">
-                      #{order.order_id}
+                      <span className="feed-order-id">#{order.order_id}</span>
                       <br />
                       {order.created_ts ? order.created_ts.slice(11, 16) : ''}
                     </div>
@@ -117,24 +126,26 @@ export function FeedPanel({
 
                   <div className="feed-main-col">
                     <div className="feed-from">
-                      Зона {order.from_zone ?? '?'} → Зона {order.to_zone ?? '?'}
+                      Зона {order.from_zone ?? '—'} → Зона {order.to_zone ?? '—'}
                     </div>
                     <div className="feed-to">
                       Маршрут {formatDistanceMeters(order.trip_distance_m)} ·{' '}
                       {formatDurationSeconds(order.trip_duration_s)}
                     </div>
-                    {isRecommended && <strong className="buddee-feed-label">{demoRecommendations ? 'Выгодно · демо Buddee' : 'Рекомендация Buddee'}</strong>}
+                    {isRecommended && <strong className="buddee-feed-label">
+                      Рекомендация Buddee{demoRecommendations ? ' · демо' : ''}
+                    </strong>}
 
                     <div className="feed-price-line">
                       <span className="feed-price">
-                        {order.passenger_price != null ? `${order.passenger_price} ₽` : '— ₽'}
+                        {order.passenger_price != null ? `${order.passenger_price} ₽` : 'Цена —'}
                       </span>
                       <span className="feed-pickup">
-                        ~{formatDistanceMeters(order.pickup_m)}
+                        {drivee ? 'Подача ' : '~'}{formatDistanceMeters(order.pickup_m)}
                       </span>
 
-                      {order.recommended_price != null && (
-                        <span className="ribbon-tag">рек. {order.recommended_price} ₽</span>
+                      {recommendedPrice != null && (!drivee || recommendedPrice !== order.passenger_price) && (
+                        <span className="ribbon-tag">рек. {recommendedPrice} ₽</span>
                       )}
 
                       {decision && (
@@ -153,12 +164,12 @@ export function FeedPanel({
                     </div>
                   </div>
 
-                  <div className="feed-more-col">
+                  <div className="feed-more-col" aria-hidden="true">
                     <MoreVertical size={18} />
                   </div>
-                  </button>
-                </BlurFade>
+                </button>
               );
+              return drivee ? card : <BlurFade key={order.order_id} delay={Math.min(index * 0.035, 0.2)}>{card}</BlurFade>;
             })}
           </div>
         )}

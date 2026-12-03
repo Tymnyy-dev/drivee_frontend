@@ -13,12 +13,29 @@ export function ShiftEndDialog({ onConfirm, onDismiss }: { onConfirm: () => void
   const continueRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const display = dialog.closest('.phone-display');
+    function positionSheet() {
+      if (!display) return;
+      const rect = display.getBoundingClientRect();
+      dialog.style.setProperty('--display-bottom', `${window.innerHeight - rect.bottom}px`);
+      dialog.style.setProperty('--display-left', `${rect.left}px`);
+      dialog.style.setProperty('--display-width', `${rect.width}px`);
+      dialog.style.setProperty('--display-height', `${rect.height}px`);
+    }
+    positionSheet();
+    const observer = display ? new ResizeObserver(positionSheet) : null;
+    if (display) observer?.observe(display.closest('.phone-footprint') ?? display);
+    window.addEventListener('resize', positionSheet);
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.open = true;
     continueRef.current?.focus();
     return () => {
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.open = false;
+      observer?.disconnect();
+      window.removeEventListener('resize', positionSheet);
+      if (trigger?.isConnected) trigger.focus();
     };
   }, []);
 

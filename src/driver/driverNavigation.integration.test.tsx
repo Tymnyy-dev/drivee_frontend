@@ -168,6 +168,8 @@ function openFeed() {
 }
 
 const feed = () => container.querySelector('[aria-label="Лента заказов Buddee"]');
+const driveeFeed = () => container.querySelector('.driver-orders-main');
+const driveeCards = () => Array.from(driveeFeed()?.querySelectorAll('.feed-row') ?? []);
 const details = () => container.querySelector('[role="dialog"]');
 
 it('distinguishes an unreceived CSV snapshot from a received empty feed', async () => {
@@ -209,6 +211,112 @@ async function startCsv(ws = false) {
   act(() => sim.play());
   act(() => sim.pause());
 }
+
+it('shows ordinary Drivee cards in snapshot order and highlights only recommendations from the existing feed', async () => {
+  const secondOrder = { ...fixture.ordersById.get(101)!, order_id: 102, passenger_price: 380 };
+  const mixed = {
+    ...fixture, ordersById: new Map([...fixture.ordersById, [102, secondOrder]]),
+    snapshots: fixture.snapshots.map((row, index) => index === 0 ? {
+      ...row, order_ids: [102, 101], pickup_m: [1800, 400],
+    } : row),
+  };
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce(mixed);
+  mount();
+  await startCsv(true);
+  const orderIds = () => driveeCards().map(card => card.querySelector('.feed-order-id')?.textContent);
+  expect(orderIds()).toEqual(['#102', '#101']);
+  expect(driveeFeed()?.querySelector('.feed-row-buddee')).toBeNull();
+  const socket = MockSocket.instance;
+  act(() => socket.receive({ type: 'assistant_message', ts,
+    payload: { action: 'recommend', order_id: 101, bid: 480, text: 'Рекомендация', speak: false, has_audio: false, audio_mime: null } }));
+  const [ordinary, recommended] = driveeCards();
+  expect(orderIds()).toEqual(['#102', '#101']);
+  expect(ordinary.textContent).toContain('380 ₽');
+  expect(ordinary.classList.contains('feed-row-buddee')).toBe(false);
+  expect(recommended.classList.contains('feed-row-buddee')).toBe(true);
+  expect(recommended.textContent).toContain('Рекомендация Buddee');
+  expect(recommended.textContent).toContain('480 ₽');
+  expect(recommended.textContent).not.toContain('Выгодно');
+  expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+  click('Рядом ≤ 1.5 км', driveeFeed()!);
+  expect(orderIds()).toEqual(['#101']);
+  click('Все (2)', driveeFeed()!);
+  expect(orderIds()).toEqual(['#102', '#101']);
+});
+
+it('distinguishes waiting, confirmed empty and searching states in the main Drivee feed', async () => {
+  mount();
+  expect(driveeFeed()?.querySelector('[role="status"]')?.textContent).toContain('Ожидаем снимок ленты');
+  await startCsv();
+  act(() => sim.seekTo(sim.timeline!.startMs + 10_000));
+  expect(driveeFeed()?.querySelector('[role="status"]')?.textContent).toContain('Пока нет заказов');
+  expect(driveeFeed()?.querySelector('.drivee-feed-spinner')).toBeNull();
+  act(() => sim.play());
+  expect(driveeFeed()?.querySelector('[role="status"]')?.textContent).toContain('Поиск заказов');
+  expect(driveeFeed()?.querySelector('.drivee-feed-spinner')).not.toBeNull();
+  act(() => sim.seekTo(sim.timeline!.endMs));
+  expect(driveeFeed()?.querySelector('[role="status"]')?.textContent).toContain('Смена завершена');
+});
+
+it('returns from ordinary details and discards the selected order when the dataset is replaced', async () => {
+  mount();
+  await startCsv();
+  click(/#101/, driveeFeed()!);
+  expect(details()?.classList.contains('zakaz-sheet')).toBe(true);
+  expect(button('Принять за 450 ₽', details()!).disabled).toBe(false);
+  click('Закрыть', details()!);
+  expect(details()).toBeNull();
+  expect(driveeCards()).toHaveLength(1);
+  click(/#101/, driveeFeed()!);
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce({ ...fixture });
+  await act(() => sim.loadSampleShift());
+  act(() => { sim.play(); sim.pause(); });
+  expect(details()).toBeNull();
+  expect(driveeCards()).toHaveLength(1);
+  click(/#101/, driveeFeed()!);
+  act(() => sim.seekTo(sim.timeline!.startMs + 10_000));
+  expect(details()).toBeNull();
+  act(() => sim.seekTo(sim.timeline!.startMs + 12_000));
+  expect(details()).toBeNull();
+  expect(driveeCards()).toHaveLength(1);
+});
+
+it('does not restore ordinary details behind an expiring notification or carry them into another assistant mode', async () => {
+  mount();
+  await startCsv();
+  const start = sim.currentMs;
+  click(/#101/, driveeFeed()!);
+  act(() => sim.seekTo(start + 2_000));
+  expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(details()).toBeNull();
+  act(() => sim.seekTo(start + 8_000));
+  expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(details()).toBeNull();
+  click(/#101/, driveeFeed()!);
+  act(() => sim.setAssistantMode('ws'));
+  expect(details()).toBeNull();
+  expect(driveeCards()).toHaveLength(1);
+  expect(sim.transcript.filter(item => item.speaker === 'driver')).toHaveLength(0);
+});
+
+it('keeps the four tabs and returns to the main Drivee feed from Buddee', async () => {
+  mount();
+  await startCsv();
+  const tabs = container.querySelector('nav[aria-label="Нижняя навигация"]')!;
+  expect(Array.from(tabs.querySelectorAll('button'), tab => tab.getAttribute('aria-label')))
+    .toEqual(['Заказы', 'Приоритет', 'Оплата', 'Buddee']);
+  click('Приоритет', tabs);
+  expect(button('Приоритет', tabs).getAttribute('aria-current')).toBe('page');
+  expect(container.querySelector('[aria-label="Категории заказов"]')).not.toBeNull();
+  click('Оплата', tabs);
+  expect(container.textContent).toContain('Оплата и отчёт смены');
+  click('Buddee', tabs);
+  expect(button('Buddee', tabs).getAttribute('aria-current')).toBe('page');
+  click('К заказам');
+  expect(button('Заказы', tabs).getAttribute('aria-current')).toBe('page');
+  expect(driveeCards()).toHaveLength(1);
+  expect(sim.shiftPhase).toBe('active');
+});
 
 it('returns from details to the CSV feed and then to Buddee with the same shift state', async () => {
   mount();
@@ -327,7 +435,7 @@ it('marks a pending bid unknown on disconnect and drops its context when the dat
   expect(socket.messages().filter(message => message.type === 'driver_utterance')).toHaveLength(1);
 });
 
-it('keeps historical details read-only and clears them even when the next run has the same order ID', () => {
+it.each(['Drivee', 'Buddee'])('keeps historical details read-only in %s and clears them on a new run', (origin) => {
   mount(true);
   const socket = MockSocket.instance;
   const run = (runId: string) => ({ type: 'broadcast_state', runId, status: 'running', prepared: null });
@@ -338,13 +446,14 @@ it('keeps historical details read-only and clears them even when the next run ha
         driver_zone: '05', radius_m: 2000, orders: [{ id: '101', passenger_price: 450 }] } },
   });
   act(() => { socket.open(); socket.receive(run('old')); socket.receive(snapshot('old')); });
-  openFeed();
-  click(/#101/, feed()!);
+  if (origin === 'Buddee') openFeed();
+  const originView = origin === 'Buddee' ? feed : driveeFeed;
+  click(/#101/, originView()!);
   expect(details()?.textContent).toContain('Исторический заказ доступен только для просмотра.');
   expect(details()?.textContent).not.toMatch(/Принять|Ставить|Пропустить/);
   act(() => { socket.receive(run('new')); socket.receive(snapshot('new')); });
   expect(details()).toBeNull();
-  expect(feed()?.querySelector('[aria-label="Заказ #101"]')).not.toBeNull();
+  expect(originView()?.querySelector(origin === 'Buddee' ? '[aria-label="Заказ #101"]' : '.feed-row')).not.toBeNull();
   expect(socket.send).toHaveBeenCalledTimes(1);
 });
 
@@ -398,11 +507,11 @@ it('keeps a committed Whisper result unconfirmed when leaving and never resends 
     .map(message => message.type)).toEqual(['audio_start', 'audio_end']);
 });
 
-it('sends a CSV/WS detail action only once for two clicks before the commit', async () => {
+it.each(['Drivee', 'Buddee'])('sends a CSV/WS detail action from %s only once for two clicks', async (origin) => {
   mount();
   await startCsv(true);
-  openFeed();
-  click(/#101/, feed()!);
+  if (origin === 'Buddee') openFeed();
+  click(/#101/, (origin === 'Buddee' ? feed() : driveeFeed())!);
   const accept = button('Принять за 450 ₽', details()!);
   act(() => { accept.click(); accept.click(); });
   expect(details()).toBeNull();
@@ -932,6 +1041,8 @@ it('opens and cancels the end confirmation without stopping the shift or the mic
   act(() => sim.play());
   click('Завершить смену');
   expect(endDialog()?.textContent).toContain('Завершить смену?');
+  expect(document.activeElement?.textContent).toBe('Продолжить смену');
+  expect(container.querySelector('[role=region][aria-live=polite]')?.getAttribute('tabindex')).toBe('0');
   click('Продолжить смену', endDialog()!);
   expect(endDialog()).toBeNull();
   expect(container.querySelector('[data-voice-activity="listening"]')).not.toBeNull();

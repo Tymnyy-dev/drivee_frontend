@@ -160,8 +160,8 @@
 .buddee-listening {
   --buddee-listening-green: #96ea27;
   --buddee-listening-muted: #abb1bb;
-  min-height: 100%;
-  height: auto;
+  min-height: 0;
+  height: 100%;
   padding: max(16px, calc(clamp(28px, 7.6dvh, 64px) - var(--driver-safe-top, 0px)))
     clamp(16px, 6.15cqw, 24px)
     max(16px, calc(clamp(24px, 6.64dvh, 56px) - var(--driver-safe-bottom, 0px)));
@@ -549,3 +549,46 @@
 }
 .buddee-direction-actions { padding-top: 12px; }
 .buddee-direction-actions .buddee-primary { min-height: 64px; border-radius: 32px; font-size: 18px; }
+
+.buddee-listening > .buddee-listening-content {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  justify-content: safe center;
+}
+.buddee-listening .buddee-listening-transcript {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.buddee-listening > header, .buddee-listening-actions { flex-shrink: 0; }
+.buddee-end-trigger, .buddee-end-dialog .buddee-secondary {
+  border: 1px solid #69717d;
+  border-radius: 32px;
+  background: linear-gradient(#505864, #404650 55%, #49505b);
+}
+.buddee-intro-wave { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.buddee-intro-wave span { width: 6px; border-radius: 4px; background: var(--buddee-green); }
+@media (max-height: 620px) {
+  .buddee-listening { padding-block: 8px; }
+  .buddee-listening-actions { gap: 4px; }
+  .buddee-listening-wave { margin-block: 0 6px; min-height: 32px; }
+  .buddee-listening-mic-status { margin-block: 4px; }
+}
+@media (min-width: 768px) {
+  .phone-display { position: relative; }
+  .phone-display:has(.buddee-end-dialog[open])::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / .72);
+  }
+  .phone-display .buddee-end-dialog::backdrop { background: transparent; }
+  .phone-display .buddee-end-dialog {
+    inset: auto auto var(--display-bottom) var(--display-left);
+    margin: 0;
+    width: var(--display-width);
+    max-height: var(--display-height);
+    border-bottom-left-radius: 36px;
+    border-bottom-right-radius: 36px;
+  }
+}

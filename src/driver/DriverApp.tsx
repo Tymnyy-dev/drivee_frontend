@@ -15,7 +15,8 @@ import type { FeedOrder } from '../replay/replayFeed';
 import type { LoadedShiftDataset } from '../types/dataset';
 
 type SelectedOrder =
-  | { source: 'csv'; orderId: number; dataset: LoadedShiftDataset | null; fromBuddee: boolean; recommended: boolean; expiresAt?: number }
+  | { source: 'csv'; orderId: number; dataset: LoadedShiftDataset | null; mode: 'mock' | 'ws';
+      fromBuddee: boolean; recommended: boolean; expiresAt?: number }
   | { source: 'replay'; orderId: string; runId: string };
 
 type OrderOutcome = { status: BuddeeOrderResult; dataset: LoadedShiftDataset | null; mode: 'mock' | 'ws';
@@ -38,7 +39,8 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   const activeNotification = serverReplay ? null : sim.activeNotification;
   const notification = activeNotification && sim.currentMs < activeNotification.expiresAtMs ? activeNotification : null;
   const [submittedNotification, setSubmittedNotification] = useState<typeof notification>(null);
-  const csvSelection = !serverReplay && selection?.source === 'csv' && selection.dataset === sim.dataset ? selection : null;
+  const csvSelection = !serverReplay && selection?.source === 'csv' &&
+    selection.dataset === sim.dataset && selection.mode === sim.assistantMode ? selection : null;
   const liveOrder = csvSelection
     ? sim.feedOrders.find(order => order.order_id === csvSelection.orderId) : undefined;
   const matchingNotification = csvSelection && activeNotification?.order_id === csvSelection.orderId ? activeNotification : null;
@@ -134,7 +136,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
       if (serverReplay && runId) setSelection({ source: 'replay', orderId: order.order_id, runId });
     } else if (!serverReplay && order.order_id !== activeNotification?.order_id) {
       setOutcome(null);
-      setSelection({ source: 'csv', orderId: order.order_id, dataset: sim.dataset, fromBuddee: view === 'ai' && showBuddeeFeed,
+      setSelection({ source: 'csv', orderId: order.order_id, dataset: sim.dataset, mode: sim.assistantMode, fromBuddee: view === 'ai' && showBuddeeFeed,
         recommended: recommendedIds.has(order.order_id) });
     }
   }
@@ -159,10 +161,11 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
 
   const notificationScreen = Boolean(notification || currentOutcome?.fromNotification);
   return (
-    <main className={`driver-app${notificationScreen ? ' driver-app--notification' : ''}`}>
+    <main className={`driver-app${view === 'orders' ? ' driver-app--orders' : ''}${notificationScreen ? ' driver-app--notification' : ''}`}>
       <div className="driver-content" inert={Boolean(notification || selectedRecommendation || currentOutcome)}>
         {(view === 'orders' || view === 'priority') && (
           <OrdersScreen panelOpen={panelOpen} onTogglePanel={onTogglePanel}
+            variant={view}
             recommendedIds={recommendedIds} serverReplay={serverReplay}
             historicalFeed={replay?.feed ?? null} onSelectOrder={selectOrder} />
         )}

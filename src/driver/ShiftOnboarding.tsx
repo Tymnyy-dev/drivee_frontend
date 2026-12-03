@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AudioLines, Mic, X } from 'lucide-react';
+import { Mic, X } from 'lucide-react';
 
 const titles = ['Твой напарник на смене', 'Просто скажи', 'Включи голосовое управление'];
 
@@ -55,7 +55,9 @@ export function ShiftOnboarding({ manual = false, microphoneAvailable, onContinu
         <div><span>Выгодный заказ</span><strong>450 ₽</strong></div>
         <p>ул. Кирова, 11 → просп. Ленина, 1</p><small>Подача 2 км · пример рекомендации</small>
       </div> : step === 1 ? <div className="buddee-intro-card buddee-intro-feature buddee-intro-voice">
-        <AudioLines size={48} aria-hidden="true" /><p>«Покажи заказы рядом со мной»</p><p>«Предложи 500»</p>
+        <div className="buddee-intro-wave" aria-hidden="true">
+          {[12, 20, 32, 48, 30, 64, 76, 44, 28, 48, 32, 20, 12].map((height, i) => <span key={i} style={{ height }} />)}
+        </div><p>«Покажи заказы рядом со мной»</p><p>«Предложи 500»</p>
       </div> : <div className="buddee-intro-card buddee-intro-feature">
         <Mic size={42} aria-hidden="true" /><p>Микрофон можно выключить в любой момент.</p>
       </div>}
