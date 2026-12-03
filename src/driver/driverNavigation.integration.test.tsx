@@ -71,12 +71,13 @@ class MockSocket {
   bufferedAmount = 0;
   protocol = '';
   onopen?: () => void;
+  onclose?: () => void;
   onmessage?: (message: { data: string }) => void;
   send = vi.fn<(data: string | ArrayBuffer) => void>();
   constructor(_url: string, private protocols: string | string[]) { MockSocket.instance = this; }
-  open() {
+  open(protocol?: string) {
     this.readyState = MockSocket.OPEN;
-    this.protocol = typeof this.protocols === 'string' ? this.protocols : this.protocols[0];
+    this.protocol = protocol ?? (typeof this.protocols === 'string' ? this.protocols : this.protocols[0]);
     this.onopen?.();
   }
   receive(message: unknown) { this.onmessage?.({ data: JSON.stringify(message) }); }
@@ -109,6 +110,7 @@ function ObserveSimulator() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('WebSocket', MockSocket);
   vi.stubGlobal('IntersectionObserver', class {
@@ -550,7 +552,7 @@ it('walks forward and backward through all three steps without requesting a micr
   expect(request).not.toHaveBeenCalled();
 });
 
-it('starts once after skip and shows the first step again for the next shift', async () => {
+it('starts once after skip and starts the next shift directly', async () => {
   await openShiftIntro();
   const skip = button('Пропустить');
   act(() => { skip.click(); skip.click(); });
@@ -559,9 +561,56 @@ it('starts once after skip and shows the first step again for the next shift', a
   expect(startEvents()).toHaveLength(1);
   act(() => sim.seekTo(sim.timeline!.endMs));
   await act(() => sim.loadSampleShift());
+  const start = button('Начать смену');
+  act(() => { start.click(); start.click(); });
+  expect(onboarding()).toBeNull();
+  expect(startEvents()).toHaveLength(1);
+});
+
+it('remembers completed onboarding after the app reloads', async () => {
+  await openShiftIntro();
+  goToMicrophone();
+  click('Пока без микрофона');
+  act(() => root.unmount());
+  root = createRoot(container);
+  mount();
+  await act(() => sim.loadSampleShift());
+  click('Buddee');
   click('Начать смену');
-  expect(onboarding()?.textContent).toContain('Твой напарник на смене');
+  expect(onboarding()).toBeNull();
+  expect(startEvents()).toHaveLength(1);
+});
+
+it('reopens onboarding manually and returns without launching the selected shift', async () => {
+  const request = mockMicrophone(async () => { throw new Error('Unexpected request'); });
+  await openShiftIntro();
+  click('Закрыть знакомство');
+  click('Начать смену');
+  expect(onboarding()).not.toBeNull();
+  click('Пропустить');
+  act(() => sim.seekTo(sim.timeline!.endMs));
+  await act(() => sim.loadSampleShift());
+  click('Знакомство с Buddee');
+  expect(container.querySelector('section[aria-label="Знакомство с Buddee"]')).not.toBeNull();
+  goToMicrophone();
+  click('Пока без микрофона');
+  expect(sim.shiftPhase).toBe('ready');
   expect(startEvents()).toHaveLength(0);
+  expect(request).not.toHaveBeenCalled();
+  click('Начать смену');
+  expect(onboarding()).toBeNull();
+  expect(startEvents()).toHaveLength(1);
+});
+
+it('shows CSV dataset readiness without depending on a WebSocket in mock mode', async () => {
+  mount();
+  click('Buddee');
+  expect(container.textContent).toContain('Загрузите смену');
+  expect(container.textContent).not.toContain('Нет связи');
+  await act(() => sim.loadSampleShift());
+  expect(sim.wsStatus).toBe('disconnected');
+  expect(container.textContent).toContain('Всё готово к запуску');
+  expect(button('Начать смену').disabled).toBe(false);
 });
 
 it('continues without microphone and does not change the audio output setting', async () => {
@@ -785,6 +834,57 @@ it('retains the CSV/WS connection gate and cancels onboarding if readiness is lo
   expect(MockSocket.instance.messages().filter(message => message.type === 'shift_start')).toHaveLength(1);
 });
 
+it('uses the WS retry on connection loss and never starts the selected shift on reconnect', async () => {
+  mount();
+  await act(() => sim.loadSampleShift());
+  act(() => {
+    sim.setAssistantMode('ws');
+    sim.editWsCredentials('token', 'test_token_12345678901234567890');
+    sim.editWsCredentials('driverId', '10');
+  });
+  click('Buddee');
+  vi.useFakeTimers();
+  try {
+    click('Подключиться');
+    expect(container.textContent).toContain('Подключаемся');
+    const socket = MockSocket.instance;
+    act(() => socket.open());
+    click('Начать смену');
+    expect(onboarding()).not.toBeNull();
+    act(() => socket.onclose?.());
+    expect(onboarding()).toBeNull();
+    expect(container.textContent).toContain('Восстанавливаем подключение к Buddee.');
+    expect(button('Начать смену').disabled).toBe(true);
+    act(() => vi.advanceTimersByTime(1200));
+    expect(MockSocket.instance).not.toBe(socket);
+    act(() => MockSocket.instance.open());
+    expect(button('Начать смену').disabled).toBe(false);
+    expect(onboarding()).toBeNull();
+    expect(startEvents()).toHaveLength(0);
+    expect(MockSocket.instance.messages()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('distinguishes a CSV/WS authorization failure from a reconnect or missing dataset', async () => {
+  mount();
+  await act(() => sim.loadSampleShift());
+  act(() => {
+    sim.setAssistantMode('ws');
+    sim.editWsCredentials('token', 'test_token_12345678901234567890');
+    sim.editWsCredentials('driverId', '10');
+  });
+  click('Buddee');
+  click('Подключиться');
+  act(() => MockSocket.instance.open(''));
+  expect(container.textContent).toContain('Ошибка авторизации');
+  expect(container.textContent).not.toContain('Нет связи');
+  expect(button('Начать смену').disabled).toBe(true);
+  expect(button('Открыть настройки')).toBeDefined();
+  expect(startEvents()).toHaveLength(0);
+});
+
 it('keeps the replay readiness gate and starts the currently prepared selection once without mic access', async () => {
   const fetchReplay = vi.fn(async () => new Response(null, { status: 202 }));
   vi.stubGlobal('fetch', fetchReplay);
@@ -793,8 +893,12 @@ it('keeps the replay readiness gate and starts the currently prepared selection 
   const prepared = { driverId: '10', shiftId: '1', start: ts };
   const announce = (id: string) => socket.receive({ type: 'broadcast_state', runId: null, status: 'waiting',
     prepared: { id, ...prepared } });
-  act(() => socket.open());
   click('Buddee');
+  expect(container.textContent).toContain('Подключаемся');
+  act(() => socket.open());
+  act(() => socket.receive({ type: 'broadcast_state', runId: null, status: 'waiting', prepared: null }));
+  expect(container.textContent).toContain('Подготовьте смену в панели симулятора.');
+  expect(container.textContent).not.toContain('Нет связи');
   expect(button('Начать смену').disabled).toBe(true);
   act(() => announce('first'));
   click('Начать смену');

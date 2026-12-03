@@ -2,7 +2,7 @@ import { ChartNoAxesColumn, ListOrdered, MapPin, Mic, Radio, Wallet, X } from 'l
 
 const chapters = [
   { title: 'Открой Buddee', description: 'Нажми Buddee в нижнем меню Drivee. Здесь доступны помощник и лента заказов.', Icon: Radio },
-  { title: 'Начни смену', description: 'Выбери подготовленную смену и нажми «Начать смену». Перед запуском Buddee покажет три коротких шага.', Icon: ChartNoAxesColumn },
+  { title: 'Начни смену', description: 'Выбери подготовленную смену и нажми «Начать смену». При первом запуске Buddee предложит знакомство.', Icon: ChartNoAxesColumn },
   { title: 'Просто скажи', description: 'Во время смены можешь обратиться к помощнику голосом. Микрофон можно выключить в любой момент.', example: '«Покажи заказы рядом со мной»', Icon: Mic },
   { title: 'Выбирай заказы', description: 'Посмотри рекомендацию и реши, принять заказ, предложить свою цену или пропустить.', example: '«Предложи 500»', Icon: ListOrdered },
   { title: 'Нет заказов?', description: 'Вернись к помощнику или проверь ленту, когда появятся новые заказы.', Icon: MapPin },

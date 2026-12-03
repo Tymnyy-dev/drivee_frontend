@@ -3,7 +3,8 @@ import { AudioLines, Mic, X } from 'lucide-react';
 
 const titles = ['Твой напарник на смене', 'Просто скажи', 'Включи голосовое управление'];
 
-export function ShiftOnboarding({ microphoneAvailable, onContinue, onClose, onBackToOrders }: {
+export function ShiftOnboarding({ manual = false, microphoneAvailable, onContinue, onClose, onBackToOrders }: {
+  manual?: boolean;
   microphoneAvailable: boolean;
   onContinue: () => void;
   onClose: () => void;
@@ -42,7 +43,7 @@ export function ShiftOnboarding({ microphoneAvailable, onContinue, onClose, onBa
     if (request.current === attempt) onContinue();
   }
 
-  return <section className="buddee-screen buddee-intro" aria-label="Подготовка к началу смены"
+  return <section className="buddee-screen buddee-intro buddee-onboarding" aria-label={manual ? 'Знакомство с Buddee' : 'Подготовка к началу смены'}
     onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
     <header className="buddee-toolbar buddee-intro-toolbar">
       <strong className="buddee-intro-brand">Buddee</strong>
@@ -53,7 +54,7 @@ export function ShiftOnboarding({ microphoneAvailable, onContinue, onClose, onBa
       {step === 0 ? <div className="buddee-intro-card buddee-intro-example">
         <div><span>Выгодный заказ</span><strong>450 ₽</strong></div>
         <p>ул. Кирова, 11 → просп. Ленина, 1</p><small>Подача 2 км · пример рекомендации</small>
-      </div> : step === 1 ? <div className="buddee-intro-card buddee-intro-feature">
+      </div> : step === 1 ? <div className="buddee-intro-card buddee-intro-feature buddee-intro-voice">
         <AudioLines size={48} aria-hidden="true" /><p>«Покажи заказы рядом со мной»</p><p>«Предложи 500»</p>
       </div> : <div className="buddee-intro-card buddee-intro-feature">
         <Mic size={42} aria-hidden="true" /><p>Микрофон можно выключить в любой момент.</p>
@@ -76,7 +77,7 @@ export function ShiftOnboarding({ microphoneAvailable, onContinue, onClose, onBa
         <button type="button" className={microphoneAvailable ? 'buddee-secondary' : 'buddee-primary'} onClick={onContinue}>Пока без микрофона</button>
       </>}
       <button type="button" className={step === 2 ? 'buddee-link' : 'buddee-secondary'} onClick={goBack}>
-        {step === 0 ? 'Назад к заказам' : 'Назад'}
+        {step === 0 && !manual ? 'Назад к заказам' : 'Назад'}
       </button>
     </footer>
   </section>;
