@@ -64,6 +64,7 @@ export interface TranscriptItem {
   order_id: number | null;
   bid: number | null;
   text: string;
+  source?: 'voice';
 }
 
 export interface LogEntry {

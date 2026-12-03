@@ -182,7 +182,62 @@
   height: 8px;
   border-radius: 50%;
   background: var(--buddee-listening-green);
+  flex: none;
 }
+.buddee-end-trigger, .buddee-end-unavailable { width: auto; margin-inline-start: auto; }
+.buddee-end-trigger { min-height: 48px; font-size: 14px; }
+.buddee-end-unavailable { max-width: 16ch; font-size: 12px; text-align: right; color: var(--buddee-muted); }
+.buddee-screen:not(.buddee-listening) .buddee-end-trigger { margin: 16px 0 0; }
+.buddee-end-dialog {
+  --buddee-green: #96ea27;
+  --buddee-card: #464b55;
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 460px);
+  max-width: none;
+  max-height: 100dvh;
+  margin: 0 auto;
+  padding: 16px max(24px, env(safe-area-inset-right)) max(64px, calc(24px + env(safe-area-inset-bottom))) max(24px, env(safe-area-inset-left));
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  background: #373c45;
+  color: #faffff;
+  font: 16px/1.5 Inter, sans-serif;
+}
+.buddee-end-dialog::backdrop { background: rgb(0 0 0 / .72); }
+.buddee-end-dialog::before {
+  content: '';
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 16px;
+  border-radius: 4px;
+  background: #abb1bb;
+}
+.buddee-end-dialog h2 { margin: 0; font-size: 24px; font-weight: 600; }
+.buddee-end-dialog p { margin: 20px 0; color: #adb4c2; }
+.buddee-end-dialog button, .buddee-summary-actions .buddee-primary { min-height: 64px; border-radius: 32px; font-size: 18px; }
+.buddee-end-dialog .buddee-secondary { margin-top: 20px; }
+.buddee-shift-summary {
+  --buddee-green: #96ea27;
+  background: #373c45;
+  padding: clamp(24px, 7.5dvh, 64px) clamp(16px, 6.15vw, 24px) clamp(16px, 6.64dvh, 56px);
+  overflow: auto;
+}
+.buddee-summary-body { margin-top: 20px; flex: 1 0 auto; overflow-wrap: anywhere; }
+.buddee-summary-body h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.buddee-summary-value { display: block; margin: 14px 0; font-size: clamp(32px, 12vw, 56px); line-height: 1.1; }
+.buddee-summary-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.buddee-summary-metrics > div {
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--buddee-card);
+}
+.buddee-summary-metrics dt { color: var(--buddee-muted); font-size: 13px; }
+.buddee-summary-metrics dd { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
+.buddee-summary-actions { gap: 8px; padding-top: 20px; }
+.buddee-summary-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.buddee-summary-actions p { color: var(--buddee-muted); }
 .buddee-listening-content {
   display: flex;
   flex: 1 0 auto;
@@ -459,3 +514,38 @@
 .buddee-smart-order progress::-moz-progress-bar { background: var(--buddee-green); }
 .driver-app--notification > .buddee-order-outcome { z-index: 75; }
 .buddee-feed-label { color: #a3ed25; font-size: 12px; }
+
+.buddee-direction {
+  --buddee-green: #96ea27;
+  background: #373c45;
+  padding: max(16px, calc(clamp(28px, 7.6dvh, 64px) - var(--driver-safe-top, 0px)))
+    clamp(16px, 6.15cqw, 24px)
+    max(16px, calc(clamp(24px, 6.64dvh, 56px) - var(--driver-safe-bottom, 0px)));
+}
+.buddee-direction > h1 { margin: 0 0 16px; font-size: 24px; line-height: 1.33; font-weight: 600; }
+.buddee-direction-body { overflow-wrap: anywhere; }
+.buddee-direction-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: clamp(152px, 37dvh, 312px);
+  padding: 16px;
+  border-radius: 16px;
+  background: #2b3039;
+  color: var(--buddee-muted);
+  text-align: center;
+}
+.buddee-direction-map p, .buddee-direction-status p { margin: 0; }
+.buddee-direction-status { margin: 16px 0; }
+.buddee-direction-status h2 { font-size: 23px; line-height: 1.3; font-weight: 600; }
+.buddee-direction-status p { color: var(--buddee-muted); }
+.buddee-direction-body .buddee-direction-note {
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--buddee-card);
+  color: #fff;
+}
+.buddee-direction-actions { padding-top: 12px; }
+.buddee-direction-actions .buddee-primary { min-height: 64px; border-radius: 32px; font-size: 18px; }

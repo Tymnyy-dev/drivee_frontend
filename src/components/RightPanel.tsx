@@ -10,6 +10,7 @@ import type { VoiceControl } from '../voice/hybridVoice';
 export type RightTab = 'transcript' | 'skipped';
 
 interface RightPanelProps {
+  readOnly?: boolean;
   activeTab: RightTab;
   onChangeTab: (tab: RightTab) => void;
   transcript: TranscriptItem[];
@@ -31,6 +32,7 @@ interface RightPanelProps {
 }
 
 export function RightPanel({
+  readOnly = false,
   activeTab,
   onChangeTab,
   transcript,
@@ -141,7 +143,7 @@ export function RightPanel({
         {activeTab === 'transcript' ? (
           transcript.length === 0 ? (
             <div style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 24 }}>
-              Нажмите «Пуск» сверху или задайте команду голосом / текстом внизу.
+              {readOnly ? 'В журнале смены пока нет записей.' : 'Нажмите «Пуск» сверху или задайте команду голосом / текстом внизу.'}
             </div>
           ) : (
             transcript.map((item) => (
@@ -199,8 +201,8 @@ export function RightPanel({
         )}
       </div>
 
-      {isVoiceTestProfile && <VoiceDiagnostics />}
-      <DriverInputBar
+      {isVoiceTestProfile && !readOnly && <VoiceDiagnostics />}
+      {!readOnly && <DriverInputBar
         isListening={isListening}
         interimSpeech={interimSpeech}
         voiceError={voiceError}
@@ -212,7 +214,7 @@ export function RightPanel({
         onSendText={onSendText}
         onTogglePassenger={onTogglePassenger}
         onToggleSound={onToggleSound}
-      />
+      />}
     </section>
   );
 }

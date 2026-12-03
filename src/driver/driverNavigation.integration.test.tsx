@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadSampleShiftDataset, parseCsvBundle } from '../core/csvLoader';
+import { downloadLogCsv, serializeLogCsv } from '../core/logger';
 import { SimulatorProvider, useSimulator } from '../simulation/SimulatorProvider';
 import type { VoiceInputCallbacks } from '../voice/voiceInput';
 import type { VoskVoiceState } from '../voice/voskVoiceInput';
@@ -10,6 +11,9 @@ import { DriverApp } from './DriverApp';
 
 vi.mock('../core/csvLoader', async importOriginal => ({
   ...await importOriginal<typeof import('../core/csvLoader')>(), loadSampleShiftDataset: vi.fn(),
+}));
+vi.mock('../core/logger', async importOriginal => ({
+  ...await importOriginal<typeof import('../core/logger')>(), downloadLogCsv: vi.fn(),
 }));
 
 let lateFinal: VoiceInputCallbacks['onFinalText'];
@@ -125,6 +129,7 @@ beforeEach(() => {
   outputPlayback = undefined;
   finishOutput = undefined;
   speak.mockClear();
+  vi.mocked(downloadLogCsv).mockClear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -684,7 +689,7 @@ it('keeps recording when quiet mode is toggled and cleans up when returning to O
   expect(quiet.getAttribute('aria-checked')).toBe('true');
   expect(sim.soundEnabled).toBe(false);
   expect(sim.isListening).toBe(true);
-  expect(listening.textContent).not.toContain('Завершить смену');
+  expect(button('Завершить смену', listening).disabled).toBe(false);
   click('К заказам', listening);
   expect(container.querySelector('.buddee-listening')).toBeNull();
   expect(button('Заказы').getAttribute('aria-current')).toBe('page');
@@ -913,4 +918,186 @@ it('keeps the replay readiness gate and starts the currently prepared selection 
   await act(async () => { proceed.click(); proceed.click(); });
   expect(fetchReplay).toHaveBeenCalledOnce();
   expect(fetchReplay).toHaveBeenCalledWith('/api/replay', expect.objectContaining({ body: '{"selectionId":"second"}' }));
+});
+
+const endDialog = () => container.querySelector('dialog[open]');
+const summary = () => container.querySelector('.buddee-shift-summary');
+
+it('opens and cancels the end confirmation without stopping the shift or the microphone', async () => {
+  mount();
+  await startCsv();
+  click('Buddee');
+  await act(() => sim.prepareVoice());
+  await act(() => sim.toggleMicrophone());
+  act(() => sim.play());
+  click('Завершить смену');
+  expect(endDialog()?.textContent).toContain('Завершить смену?');
+  click('Продолжить смену', endDialog()!);
+  expect(endDialog()).toBeNull();
+  expect(container.querySelector('[data-voice-activity="listening"]')).not.toBeNull();
+  expect(sim).toMatchObject({ shiftPhase: 'active', isPlaying: true, isListening: true });
+  expect(sim.simulationEvents.some(event => event.type === 'shift_end')).toBe(false);
+});
+
+it('ends mock playback once, retains statistics and export, and leaves the next start eligible without onboarding', async () => {
+  await openShiftIntro();
+  click('Пропустить');
+  act(() => {
+    sim.pause();
+    sim.sendDriverText('ставь 500', undefined, 101);
+  });
+  await act(() => sim.prepareVoice());
+  await act(() => sim.toggleMicrophone());
+  await completeVosk('помощь');
+  await act(() => sim.toggleMicrophone());
+  expect(sim.isListening).toBe(true);
+
+  click('Завершить смену');
+  const confirm = button('Завершить смену', endDialog()!);
+  const at = sim.currentMs;
+  cancelCapture.mockClear();
+  act(() => { confirm.click(); confirm.click(); });
+  expect(endDialog()).toBeNull();
+  expect(cancelCapture).toHaveBeenCalledOnce();
+  expect(sim).toMatchObject({ shiftPhase: 'ended', endedEarly: true, isPlaying: false, isListening: false, currentMs: at });
+  const completedEvents = sim.simulationEvents;
+  const completedLog = sim.transcript;
+  expect(completedEvents.filter(event => event.type === 'shift_end')).toHaveLength(1);
+  act(() => {
+    lateFinal?.('пропусти', ts, { final: performance.now() });
+    sim.sendDriverText('бери', undefined, 101);
+    sim.seekTo(sim.timeline!.endMs);
+    sim.play();
+    sim.endMockShift();
+  });
+  expect(sim.currentMs).toBe(at);
+  expect(sim.simulationEvents).toBe(completedEvents);
+  expect(sim.transcript).toBe(completedLog);
+  expect(summary()?.textContent).toContain('Смена завершена досрочно');
+  const values = Object.fromEntries(Array.from(summary()!.querySelectorAll('dl > div')).map(card =>
+    [card.querySelector('dt')?.textContent, card.querySelector('dd')?.textContent]));
+  expect(values).toMatchObject({
+    'Рекомендации Buddee': String(completedLog.filter(row => row.action === 'recommend').length),
+    'Команды водителя': '2', 'Голосовые команды': '1',
+    'Заказы с решением': '1', 'Заказы со ставкой в симуляции': '1',
+  });
+  click('Скачать log.csv');
+  expect(downloadLogCsv).toHaveBeenCalledOnce();
+  expect(downloadLogCsv).toHaveBeenCalledWith(completedLog, 1);
+  expect(serializeLogCsv(completedLog)).toContain('ставь 500');
+  click('Журнал диалога');
+  expect(container.querySelector('.buddee-history')?.textContent).toContain('ставь 500');
+  expect(container.querySelector('.buddee-history input[type="text"]')).toBeNull();
+  click('Диалог и настройки');
+
+  await act(() => sim.loadSampleShift());
+  click('Начать смену');
+  expect(onboarding()).toBeNull();
+  expect(sim.shiftPhase).toBe('active');
+  expect(sim.endedEarly).toBe(false);
+  expect(startEvents()).toHaveLength(1);
+});
+
+it.each([false, true])('shows results at the actual playback boundary (CSV/WS: %s)', async (ws) => {
+  mount();
+  await startCsv(ws);
+  click('Buddee');
+  if (ws) {
+    expect(container.textContent).toContain('Досрочное завершение в CSV/WS недоступно');
+    expect(container.querySelector('.buddee-end-trigger')).toBeNull();
+    act(() => sim.endMockShift());
+    expect(sim.shiftPhase).toBe('active');
+    expect(MockSocket.instance.messages().filter(frame => frame.type === 'shift_end')).toHaveLength(0);
+  }
+  vi.useFakeTimers();
+  try {
+    act(() => { sim.setSpeed(10); sim.play(); });
+    act(() => vi.advanceTimersByTime(4000));
+    expect(summary()?.textContent).toContain('Смена завершена');
+    expect(summary()?.querySelector('.buddee-summary-value')?.textContent).toBe('27 с');
+    expect(sim).toMatchObject({ shiftPhase: 'ended', endedEarly: false, isPlaying: false });
+    expect(sim.simulationEvents.filter(event => event.type === 'shift_end')).toHaveLength(1);
+    if (ws) expect(MockSocket.instance.messages().filter(frame => frame.type === 'shift_end')).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps an active server replay read-only and leaves completed results without sending any stop command', () => {
+  mount(true);
+  const socket = MockSocket.instance;
+  const announce = (status: 'running' | 'done') => socket.receive({
+    type: 'broadcast_state', runId: 'historical', status, prepared: null, driverId: '10', shiftId: '1',
+  });
+  act(() => { socket.open(); announce('running'); });
+  click('Buddee');
+  expect(container.querySelector('.buddee-end-trigger')).toBeNull();
+  expect(container.textContent).not.toContain('Куда поехать');
+  click('Лента заказов');
+  expect(feed()?.textContent).not.toContain('Куда поехать');
+  click('К помощнику');
+  expect(summary()).toBeNull();
+  act(() => announce('done'));
+  expect(summary()?.textContent).toContain('Прогон завершён');
+  click('Готово', summary()!);
+  expect(button('Заказы').getAttribute('aria-current')).toBe('page');
+  expect(socket.messages().map(frame => frame.type)).toEqual(['watch_replay']);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+const direction = () => container.querySelector('.buddee-direction');
+
+it('opens directions from the Buddee overview and returns to the same active CSV/mock shift', async () => {
+  mount();
+  await startCsv();
+  click('Buddee');
+  const before = { dataset: sim.dataset, currentMs: sim.currentMs, transcript: sim.transcript, events: sim.simulationEvents };
+  click('Куда поехать');
+  expect(direction()?.textContent).toContain('Рекомендация направления недоступна');
+  expect(direction()?.textContent).toContain('Текущая зона: 5');
+  expect(direction()?.textContent).not.toContain('Показать маршрут');
+  expect(document.activeElement?.textContent).toBe('Куда поехать');
+  click('Назад', direction()!);
+  expect(direction()).toBeNull();
+  expect(button('Завершить смену')).toBeDefined();
+  expect(sim.shiftPhase).toBe('active');
+  expect(sim.dataset).toBe(before.dataset);
+  expect(sim.currentMs).toBe(before.currentMs);
+  expect(sim.transcript).toBe(before.transcript);
+  expect(sim.simulationEvents).toBe(before.events);
+});
+
+it('returns from directions to the empty recommendation feed and drops the view when the shift ends', async () => {
+  mount();
+  await startCsv();
+  act(() => sim.seekTo(sim.timeline!.startMs + 10_000));
+  openFeed();
+  expect(feed()?.textContent).toContain('Пока нет заказов');
+  click('Куда поехать', feed()!);
+  expect(direction()).not.toBeNull();
+  act(() => direction()?.querySelector('h1')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(feed()?.textContent).toContain('Пока нет заказов');
+  click('Куда поехать', feed()!);
+  act(() => sim.seekTo(sim.timeline!.endMs));
+  expect(direction()).toBeNull();
+  expect(feed()?.textContent).not.toContain('Куда поехать');
+});
+
+it('does not use invented zones or send a direction command in CSV/WS', async () => {
+  vi.mocked(loadSampleShiftDataset).mockResolvedValueOnce({
+    ...fixture, snapshots: fixture.snapshots.map(snapshot => ({ ...snapshot, driver_zone: null })),
+  });
+  mount();
+  await startCsv(true);
+  const socket = MockSocket.instance;
+  const sent = socket.send.mock.calls.length;
+  click('Buddee');
+  click('Куда поехать');
+  expect(direction()?.textContent).toContain('Карта недоступна');
+  expect(direction()?.textContent).not.toContain('Текущая зона');
+  expect(direction()?.querySelectorAll('button')).toHaveLength(1);
+  expect(socket.send).toHaveBeenCalledTimes(sent);
+  click('Назад', direction()!);
+  expect(socket.send).toHaveBeenCalledTimes(sent);
+  expect(sim.shiftPhase).toBe('active');
 });

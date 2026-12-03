@@ -1,5 +1,6 @@
 import { CircleAlert, Ellipsis, MicOff } from 'lucide-react';
 import { useSimulator } from '../simulation/SimulatorProvider';
+import { ShiftEndControl } from './BuddeeShiftEnd';
 
 const waveform = [8, 12, 20, 32, 44, 28, 16, 24, 40, 56, 40, 24, 16, 28, 44, 32, 20, 12, 8];
 const replyWaveform = [6, 8, 14, 22, 30, 20, 10, 16, 28, 38, 28, 16, 10, 20, 30, 22, 14, 8, 6];
@@ -13,7 +14,11 @@ const presentation = {
   idle: { title: 'На паузе', subtitle: 'Микрофон выключен', caption: 'Голосовое управление' },
 };
 
-export function BuddeeVoiceScreen({ onBack, onOverview }: { onBack: () => void; onOverview: () => void }) {
+export function BuddeeVoiceScreen({ onBack, onOverview, onEndShift }: {
+  onBack: () => void;
+  onOverview: () => void;
+  onEndShift?: () => void;
+}) {
   const sim = useSimulator();
   const activity = sim.voiceActivity;
   const { title, subtitle, caption } = presentation[activity];
@@ -26,7 +31,7 @@ export function BuddeeVoiceScreen({ onBack, onOverview }: { onBack: () => void; 
   const quiet = !sim.soundEnabled;
 
   return <section className="buddee-screen buddee-listening" data-voice-activity={activity} aria-labelledby="buddee-listening-title">
-    <header className="buddee-listening-header">На смене</header>
+    <header className="buddee-listening-header">На смене<ShiftEndControl onRequest={onEndShift} /></header>
     <div className="buddee-listening-content">
       <div className="buddee-listening-wave" aria-hidden="true">
         {listening || activity === 'reply' ? (listening ? waveform : replyWaveform).map((height, index) => <span key={index} style={{ height }} />)

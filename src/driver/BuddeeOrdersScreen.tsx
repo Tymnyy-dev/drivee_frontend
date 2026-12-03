@@ -3,9 +3,11 @@ import { useState } from 'react';
 import { formatDistanceMeters } from '../core/time';
 import type { FeedOrder, HistoricalFeed } from '../replay/replayFeed';
 import type { OrderSnapshot } from '../types/ws';
+import { BuddeeDirectionScreen } from './BuddeeDirectionScreen';
 
 export function BuddeeOrdersScreen({
-  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, onBack, onOrders, onSelectOrder,
+  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, driverZone = null,
+  onBack, onOrders, onSelectOrder,
 }: {
   orders: readonly OrderSnapshot[];
   recommendedIds: ReadonlySet<number>;
@@ -14,11 +16,15 @@ export function BuddeeOrdersScreen({
   hasFeedSnapshot: boolean;
   onShift: boolean;
   demo: boolean;
+  driverZone?: number | null;
   onBack: () => void;
   onOrders: () => void;
   onSelectOrder: (order: FeedOrder) => void;
 }) {
   const [showOtherOrders, setShowOtherOrders] = useState(false);
+  const [showDirection, setShowDirection] = useState(false);
+  const canShowDirection = !serverReplay && onShift;
+  if (showDirection && !canShowDirection) setShowDirection(false);
   const recommended = serverReplay ? [] : orders.filter(order => recommendedIds.has(order.order_id));
   const others: readonly FeedOrder[] = serverReplay ? historicalFeed?.orders ?? []
     : orders.filter(order => !recommendedIds.has(order.order_id));
@@ -27,6 +33,10 @@ export function BuddeeOrdersScreen({
   const noRecommendations = !serverReplay && hasSnapshot && !recommended.length && others.length > 0;
   const showSearch = noRecommendations && !showOtherOrders;
   const showStatus = !hasSnapshot || empty || showSearch;
+
+  if (showDirection && canShowDirection) {
+    return <BuddeeDirectionScreen driverZone={driverZone} onBack={() => setShowDirection(false)} />;
+  }
 
   const renderOrders = (items: readonly FeedOrder[], highlighted: boolean, offset = 0) => items.map((order, index) => {
     const price = highlighted ? order.recommended_price ?? order.passenger_price : order.passenger_price;
@@ -80,6 +90,8 @@ export function BuddeeOrdersScreen({
         onClick={() => setShowOtherOrders(value => !value)}>
         {showOtherOrders ? 'К поиску рекомендаций' : `Другие заказы (${others.length})`}
       </button>}
+      {canShowDirection && (empty || showSearch) &&
+        <button type="button" className="buddee-link" onClick={() => setShowDirection(true)}>Куда поехать</button>}
       {showSearch && <button type="button" className="buddee-link" onClick={onOrders}>К заказам</button>}
     </footer>
   </section>;

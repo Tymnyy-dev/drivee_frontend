@@ -64,15 +64,16 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
       </section>
       <section>
         <h2>Воспроизведение</h2>
+        {sim.endedEarly && <p>Смена завершена досрочно. Загрузите смену для нового запуска.</p>}
         <time className="demo-clock">{timeline ? formatVirtualTs(sim.currentMs).slice(11) : '—:—:—'}</time>
         <input className="demo-progress" type="range" aria-label="Перемотка смены"
-          disabled={!timeline} min={timeline?.startMs ?? 0} max={timeline?.endMs ?? 0} step="any"
+          disabled={!timeline || sim.endedEarly} min={timeline?.startMs ?? 0} max={timeline?.endMs ?? 0} step="any"
           value={sim.currentMs} onChange={(event) => sim.seekTo(Number(event.target.value))} />
         <div className="demo-button-row">
-          <button className="btn btn-primary" disabled={!timeline} onClick={sim.isPlaying ? sim.pause : sim.play}>
+          <button className="btn btn-primary" disabled={!timeline || sim.endedEarly} onClick={sim.isPlaying ? sim.pause : sim.play}>
             {sim.isPlaying ? 'Пауза' : 'Старт'}
           </button>
-          <button className="btn" disabled={!timeline} onClick={() => {
+          <button className="btn" disabled={!timeline || sim.endedEarly} onClick={() => {
             if (timeline) sim.seekTo(timeline.startMs);
           }}>В начало</button>
         </div>

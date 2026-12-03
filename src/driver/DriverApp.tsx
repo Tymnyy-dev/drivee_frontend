@@ -173,7 +173,8 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
         {view === 'ai' && (showBuddeeFeed ? (
           <BuddeeOrdersScreen orders={buddeeOrders}
             recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} serverReplay={serverReplay}
-            hasFeedSnapshot={sim.hasFeedSnapshot} onShift={sim.shiftPhase === 'active'} onOrders={() => selectView('orders')}
+            hasFeedSnapshot={sim.hasFeedSnapshot} onShift={sim.shiftPhase === 'active'} driverZone={sim.driverZone}
+            onOrders={() => selectView('orders')}
             demo={sim.assistantMode === 'mock'} onSelectOrder={selectOrder} onBack={() => {
               closeDetails();
               setShowBuddeeFeed(false);
@@ -186,6 +187,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
               setShowBuddeeFeed(true);
             }} history={
           <RightPanel activeTab={rightTab} onChangeTab={setRightTab}
+            readOnly={!serverReplay && sim.shiftPhase === 'ended'}
             transcript={sim.transcript} skippedOrders={sim.skippedOrders} filters={sim.filters}
             onUpdateFilters={sim.updateFilters}
             isListening={sim.isListening} interimSpeech={sim.interimSpeech}

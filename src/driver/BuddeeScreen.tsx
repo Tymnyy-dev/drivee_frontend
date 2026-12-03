@@ -10,6 +10,8 @@ import type { LoadedShiftDataset } from '../types/dataset';
 import { BuddeeGuide } from './BuddeeGuide';
 import { ShiftOnboarding } from './ShiftOnboarding';
 import { BuddeeVoiceScreen } from './BuddeeVoiceScreen';
+import { BuddeeDirectionScreen } from './BuddeeDirectionScreen';
+import { CsvShiftSummary, ReplayShiftSummary, ShiftEndControl, ShiftEndDialog } from './BuddeeShiftEnd';
 
 const wave = [10, 18, 26, 34, 46, 34, 26, 18, 56, 18, 24, 38, 52, 38, 24, 16, 10];
 const onboardingKey = 'buddee.onboarding.completed.v1';
@@ -80,17 +82,24 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
   const sim = useSimulator();
   const [showHistory, setShowHistory] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showDirection, setShowDirection] = useState(false);
   const [showManualOnboarding, setShowManualOnboarding] = useState(false);
   const [voiceScreenOpen, setVoiceScreenOpen] = useState(false);
   const [pendingShift, setPendingShift] = useState<PendingShift | null>(null);
+  const [endTarget, setEndTarget] = useState<LoadedShiftDataset | null>(null);
   const startRequest = useRef<PendingShift | null>(null);
   const startIssued = useRef(false);
   const started = sim.shiftPhase === 'active';
   const ended = sim.shiftPhase === 'ended';
+  const canShowDirection = !replay && started;
+  if (showDirection && !canShowDirection) setShowDirection(false);
+  const canEndShift = !replay && started && sim.assistantMode === 'mock';
+  const confirmingEnd = canEndShift && endTarget !== null && endTarget === sim.dataset;
+  if (endTarget && !confirmingEnd) setEndTarget(null);
   const listening = sim.isListening;
   const connection = getConnectionNotice(sim, replay);
   const voiceDisconnected = !replay && connection !== null;
-  const activeVoiceScreen = !replay && started && !showHistory && !showGuide && !showManualOnboarding && !voiceDisconnected;
+  const activeVoiceScreen = !replay && started && !showHistory && !showGuide && !showDirection && !showManualOnboarding && !voiceDisconnected;
   if (activeVoiceScreen && sim.voiceActivity !== 'idle' && !voiceScreenOpen) setVoiceScreenOpen(true);
   if (!started && voiceScreenOpen) setVoiceScreenOpen(false);
   const prepared = replay?.state?.prepared;
@@ -164,6 +173,11 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
   </>;
   const startButton = <button type="button" className="buddee-primary" onClick={requestShift}
     disabled={!startReady}>{replay?.starting ? 'Запускаем смену…' : 'Начать смену'}</button>;
+  const requestEndShift = canEndShift ? () => setEndTarget(sim.dataset) : undefined;
+  const endDialog = confirmingEnd && <ShiftEndDialog onDismiss={() => setEndTarget(null)} onConfirm={() => {
+    setEndTarget(null);
+    sim.endMockShift();
+  }} />;
 
   const subtitle = listening ? 'Голосовой помощник' : replay ? 'Серверный прогон' : ended ? 'Смена завершена'
     : !started ? 'Перед сменой' : 'На смене';
@@ -174,6 +188,17 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
     onClose={() => setShowManualOnboarding(false)} onBackToOrders={() => setShowManualOnboarding(false)} />;
   if (pendingShift) return <ShiftOnboarding microphoneAvailable={!replay} onContinue={finishOnboarding}
     onClose={closeOnboarding} onBackToOrders={() => { closeOnboarding(); onBack(); }} />;
+  if (showDirection && canShowDirection) {
+    return <BuddeeDirectionScreen driverZone={sim.driverZone} onBack={() => setShowDirection(false)} />;
+  }
+
+  if (!showHistory && !replay && ended) {
+    return <CsvShiftSummary onDone={onBack} onSetup={onSetup} onHistory={() => setShowHistory(true)} />;
+  }
+  if (!showHistory && replay?.connection === 'connected' && replay.state?.status === 'done') {
+    return <ReplayShiftSummary sequence={replay.sequence} start={prepared && startButton}
+      onDone={onBack} onFeed={onOpenFeed} onSetup={onSetup} />;
+  }
 
   if (!showHistory && (connection || (replay ? !replay.state?.runId : !started && !ended))) {
     const canConnect = !replay && sim.wsConfigured &&
@@ -217,12 +242,15 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
     </section>;
   }
 
-  if (activeVoiceScreen && voiceScreenOpen) return <BuddeeVoiceScreen onBack={onBack} onOverview={() => {
-    sim.leaveVoiceScreen();
-    setVoiceScreenOpen(false);
-  }} />;
+  if (activeVoiceScreen && voiceScreenOpen) return <>
+    <BuddeeVoiceScreen onBack={onBack} onEndShift={requestEndShift} onOverview={() => {
+      sim.leaveVoiceScreen();
+      setVoiceScreenOpen(false);
+    }} />
+    {endDialog}
+  </>;
 
-  return <section className="buddee-screen" aria-label="Buddee">
+  return <><section className="buddee-screen" aria-label="Buddee">
     <div className="buddee-toolbar">
       <BuddeeHeader subtitle={subtitle} />
       <button type="button" className="buddee-icon" aria-label="Диалог и настройки" aria-expanded={showHistory}
@@ -252,13 +280,10 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
           {replay.connection === 'connected' && !replay.state?.prepared && <p>Подготовьте смену в панели симулятора.</p>}
           {replay.error && <p role="alert">{replay.error}</p>}
           <p>Голосовые команды недоступны в историческом прогоне.</p>
-        </> : ended ? <>
-          <h2>Решений за смену</h2>
-          <strong className="buddee-metric">{Object.keys(sim.decisionsByOrder).length}</strong>
-          <button type="button" className="buddee-secondary" onClick={sim.exportLogCsv}>Скачать log.csv</button>
         </> : <>
           <h2>{hasOrders ? 'Заказы доступны' : 'Ожидаю заказы'}</h2>
           {sim.driverZone != null && <p>Текущая зона {sim.driverZone}</p>}
+          {started && <ShiftEndControl onRequest={requestEndShift} />}
         </>}
       </div>
       <footer className="buddee-footer">
@@ -266,6 +291,10 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
         {!replay && !listening && sim.voiceControl.statusText && <p role="status">{sim.voiceControl.statusText}</p>}
         <button type="button" className="buddee-link" onClick={onBack}>К заказам</button>
         <button type="button" className="buddee-secondary" onClick={onOpenFeed}>Лента заказов</button>
+        {canShowDirection && <button type="button" className="buddee-link" onClick={() => {
+          sim.leaveVoiceScreen();
+          setShowDirection(true);
+        }}>Куда поехать</button>}
         {learningLinks}
         {!replay && (listening || (started && !ended)) ? (
           <button type="button" className="buddee-primary" onClick={() => {
@@ -282,5 +311,5 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
         )}
       </footer>
     </>}
-  </section>;
+  </section>{endDialog}</>;
 }
