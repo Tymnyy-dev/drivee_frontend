@@ -4,12 +4,18 @@ import type { AssistantApi } from '../types/simulator';
 import { MockAssistant } from './mockAssistant';
 import { reconnectDelayMs, ShiftSocket } from './shiftSocket';
 import { WsAssistantBridge } from './wsAssistantBridge';
+import { serializeLogCsv } from '../core/logger';
+import { ReplayClient } from '../replay/replayClient';
+import { WhisperAudioSession } from '../voice/whisperAudioSession';
+import { VoiceTurnOwner, whisperTranscriptEntry } from '../voice/hybridVoice';
 
 class TestSocket {
   static readonly OPEN = 1;
   static latest: TestSocket;
   static instances: TestSocket[] = [];
   readyState = 0;
+  bufferedAmount = 0;
+  protocol = '';
   onopen?: () => void;
   onclose?: () => void;
   onerror?: () => void;
@@ -17,12 +23,13 @@ class TestSocket {
   send = vi.fn<(message: string) => void>();
   close = vi.fn(() => { this.readyState = 3; });
 
-  constructor() {
+  constructor(readonly url: string, readonly protocols?: string | string[]) {
     TestSocket.latest = this;
     TestSocket.instances.push(this);
   }
 
-  open() {
+  open(protocol = '') {
+    this.protocol = protocol;
     this.readyState = TestSocket.OPEN;
     this.onopen?.();
   }
@@ -54,6 +61,219 @@ const initialDriverState: DriverState = {
   filters: { min_price: null, max_pickup_m: null, excluded_zones: [] },
   passenger_in_car: false,
 };
+
+const fakeDriver = { driverId: 'test-driver', token: 'test-token_' + 'x'.repeat(24) };
+
+it('routes one Whisper transcript and each assistant reply once, and keeps ordinary text independent', async () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const bridge = new WsAssistantBridge(vi.fn(), vi.fn());
+  const ts = '2026-01-02 10:00:00';
+  const receivedAt = '2026-01-02 10:00:01.000';
+  const rows: Parameters<typeof serializeLogCsv>[0] = [];
+  const api: AssistantApi = {
+    say: input => rows.push({ ts, real_ts: receivedAt, speaker: 'assistant', order_id: null, bid: null,
+      text: input.text, action: input.action }),
+    syncState: vi.fn(), log: vi.fn(), markSkipped: vi.fn(),
+  };
+  bridge.connectDriver(fakeDriver, () => ts, () => initialDriverState);
+  const socket = TestSocket.latest;
+  socket.open('buddee.driver.v1');
+  expect(bridge.canStartVoiceAudio()).toBe(false);
+  bridge.onEvent({
+    type: 'shift_start', event_id: 'start', ts, driver_id: 2, shift_id: 3, driver_zone: null, ...initialDriverState,
+  }, api);
+  expect(bridge.canStartVoiceAudio()).toBe(true);
+  const owner = new VoiceTurnOwner();
+  const turn = owner.begin('drv_1', 'whisper')!;
+  const close = vi.fn();
+  const session = new WhisperAudioSession({
+    openChannel: listener => bridge.openAudioChannel(listener),
+    currentTs: () => ts,
+    onState: state => {
+      const entry = whisperTranscriptEntry(owner, turn, state, receivedAt);
+      if (entry) rows.push(entry);
+    },
+    onReply: (reply, raw) => { if (reply.id) bridge.applyAudioReply(raw, reply.id, turn.id, api); },
+    createEncoder: async output => ({
+      sampleRate: 48000, encode: vi.fn(), flush: async () => output(Uint8Array.of(0xf8, 0xff, 0xfe)), close: vi.fn(),
+    }),
+    prepareMicrophone: async () => ({ start: vi.fn(), flush: async () => {}, close }),
+  });
+  const textFrames = () => socket.send.mock.calls.flatMap(([value]) => typeof value === 'string' ? [JSON.parse(value)] : []);
+  await session.start();
+  const start = textFrames().find(frame => frame.type === 'audio_start');
+  socket.reply({
+    type: 'audio_started', reply_to_event_id: start.event_id, ts, payload: { max_seconds: 15, max_bytes: 90000 },
+  });
+  await session.stop();
+  const end = textFrames().find(frame => frame.type === 'audio_end');
+  const transcript = {
+    type: 'transcript', reply_to_event_id: end.event_id, ts,
+    payload: { text: 'Нейтральная фраза', audio_ms: 20, processing_ms: 10 },
+  };
+  const reply = {
+    type: 'assistant_message', reply_to_event_id: end.event_id, ts,
+    payload: { action: 'answer', order_id: null, bid: null, text: 'Ответ', speak: true, has_audio: false, audio_mime: null },
+  };
+  socket.reply({ ...transcript, reply_to_event_id: 'late' });
+  socket.reply(transcript);
+  socket.reply(transcript);
+  socket.reply(reply);
+  socket.reply(reply);
+  socket.reply({ ...reply, payload: { ...reply.payload, text: 'Продолжение' } });
+  expect(rows.map(row => row.text)).toEqual(['Нейтральная фраза', 'Ответ', 'Продолжение']);
+  expect(rows[0]).toMatchObject({ ts, real_ts: receivedAt, speaker: 'driver' });
+  expect(textFrames().map(frame => frame.type)).toEqual(['shift_start', 'audio_start', 'audio_end']);
+
+  bridge.onEvent({
+    type: 'driver_utterance', event_id: 'separate-text', ts, real_ts: receivedAt, text: 'Обычный текст',
+    active_notification_order_id: null, last_announced_order_id: null,
+  }, api);
+  expect(textFrames().at(-1)?.type).toBe('driver_utterance');
+  const exported = serializeLogCsv(rows);
+  expect(exported).not.toContain(fakeDriver.token);
+  expect(exported).not.toMatch(/audio_(?:end|start)|255/);
+  expect(exported.match(/Нейтральная фраза/g)).toHaveLength(1);
+  bridge.discardDriverSession();
+  expect(close).toHaveBeenCalled();
+  socket.reply({ ...reply, payload: { ...reply.payload, text: 'Поздний ответ' } });
+  expect(rows).toHaveLength(3);
+});
+
+it('shares the authorized socket between text and audio and retires the audio lease on reconnect', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const bridge = new WsAssistantBridge(vi.fn(), vi.fn());
+  const ts = '2026-01-02 10:00:00';
+  const audio = { message: vi.fn().mockReturnValue(false), disconnected: vi.fn() };
+  expect(() => bridge.openAudioChannel(audio)).toThrow('недоступен');
+  bridge.connectDriver(fakeDriver, () => ts, () => initialDriverState);
+  const socket = TestSocket.latest;
+  socket.open('buddee.driver.v1');
+  const channel = bridge.openAudioChannel(audio);
+  expect(() => bridge.openAudioChannel(audio)).toThrow('недоступен');
+  const frame = Uint8Array.of(0, 0, 1, 1, 0xf8).buffer;
+  channel.send(frame);
+  expect(socket.send).toHaveBeenCalledWith(frame);
+  socket.bufferedAmount = 65536;
+  expect(() => channel.send(frame)).toThrow('переполнена');
+  socket.bufferedAmount = 0;
+  bridge.onEvent({
+    type: 'shift_start', event_id: 'start', ts, driver_id: 2, shift_id: 3, driver_zone: null,
+    ...initialDriverState,
+  }, { say: vi.fn(), syncState: vi.fn(), log: vi.fn(), markSkipped: vi.fn() });
+  expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"type":"shift_start"'));
+  socket.drop();
+  expect(audio.disconnected).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1000);
+  const restored = TestSocket.latest;
+  restored.open('buddee.driver.v1');
+  expect(restored.send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('"type":"shift_start"'));
+  expect(() => channel.send(frame)).toThrow('закрыт');
+  bridge.disconnect();
+});
+
+it('connects the assistant with driver subprotocols only and keeps the watcher anonymous', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const bridge = new WsAssistantBridge(status, vi.fn());
+  const now = () => '2026-01-02 10:00:00';
+  const state = () => initialDriverState;
+  bridge.connectDriver({ ...fakeDriver, token: '' }, now, state);
+  expect(TestSocket.instances).toHaveLength(0);
+  bridge.connectDriver(fakeDriver, now, state);
+  const driverSocket = TestSocket.latest;
+  expect(driverSocket.url).toBe('wss://tymnyy.tw1.ru/ws/shift');
+  expect(driverSocket.protocols).toEqual(['buddee.driver.v1', `bearer.${fakeDriver.token}`]);
+  driverSocket.open('buddee.driver.v1');
+  expect(status).toHaveBeenLastCalledWith('connected');
+  expect(driverSocket.send).not.toHaveBeenCalled();
+
+  const watcher = new ReplayClient(driverSocket.url, vi.fn());
+  watcher.connect();
+  const watcherSocket = TestSocket.latest;
+  expect(watcherSocket.protocols).toBe('buddee.replay.watch.v1');
+  watcherSocket.open('buddee.replay.watch.v1');
+  expect(watcherSocket.send).toHaveBeenCalledWith('{"type":"watch_replay","runId":null,"after":0}');
+  watcher.disconnect();
+  bridge.disconnect();
+});
+
+it('rejects an unnegotiated driver protocol and reports opaque handshake failures without secrets', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const error = vi.fn();
+  const bridge = new WsAssistantBridge(status, error);
+  const now = () => '2026-01-02 10:00:00';
+  const state = () => initialDriverState;
+  bridge.connectDriver(fakeDriver, now, state);
+  const wrongProtocol = TestSocket.latest;
+  wrongProtocol.open();
+  expect(wrongProtocol.close).toHaveBeenCalledOnce();
+  expect(wrongProtocol.send).not.toHaveBeenCalled();
+  expect(status).toHaveBeenLastCalledWith('auth-error', expect.any(String));
+  bridge.connectDriver(fakeDriver, now, state);
+  TestSocket.latest.onerror?.();
+  expect(status).toHaveBeenLastCalledWith('handshake-error', expect.any(String));
+  expect(JSON.stringify([...status.mock.calls, ...error.mock.calls])).not.toContain(fakeDriver.token);
+});
+
+it('reconnects with the same credential without repeating commands and clears the old driver session on edit', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  const status = vi.fn();
+  const error = vi.fn();
+  const ts = '2026-01-02 10:00:00';
+  const rows: Parameters<typeof serializeLogCsv>[0] = [];
+  const api: AssistantApi = {
+    say: input => rows.push({ ts, real_ts: ts, speaker: 'assistant', order_id: null, bid: null,
+      text: input.text, action: input.action }),
+    syncState: vi.fn(), log: vi.fn(), markSkipped: vi.fn(),
+  };
+  const bridge = new WsAssistantBridge(status, error);
+  const connect = (credentials = fakeDriver) => bridge.connectDriver(credentials, () => ts, () => initialDriverState);
+  connect();
+  const first = TestSocket.latest;
+  first.open('buddee.driver.v1');
+  bridge.onEvent({
+    type: 'shift_start', event_id: 'start', ts, driver_id: 2, shift_id: 3, driver_zone: null,
+    ...initialDriverState,
+  }, api);
+  bridge.onEvent({
+    type: 'driver_utterance', event_id: 'voice', ts, real_ts: ts, text: 'Тест',
+    active_notification_order_id: null, last_announced_order_id: null,
+  }, api);
+  const [shift, utterance] = first.send.mock.calls.map(([frame]) => JSON.parse(frame));
+  expect(shift.payload.driver_id).toBe(2);
+  expect(utterance.type).toBe('driver_utterance');
+  expect(JSON.stringify(first.send.mock.calls)).not.toContain(fakeDriver.token);
+  const response = {
+    type: 'assistant_message', ts, reply_to_event_id: utterance.event_id,
+    payload: { action: 'answer', order_id: null, bid: null, text: 'Ответ', speak: false, has_audio: false, audio_mime: null },
+  };
+  first.reply({ ...response, payload: { ...response.payload, text: fakeDriver.token } });
+  first.reply(response);
+  expect(rows).toHaveLength(1);
+  expect(serializeLogCsv(rows)).not.toContain(fakeDriver.token);
+
+  first.drop();
+  vi.advanceTimersByTime(1000);
+  const restored = TestSocket.latest;
+  restored.open('buddee.driver.v1');
+  expect(restored.protocols).toEqual(first.protocols);
+  expect(restored.send.mock.calls.map(([frame]) => JSON.parse(frame).type)).toEqual(['shift_start']);
+
+  bridge.discardDriverSession();
+  expect(restored.close).toHaveBeenCalledOnce();
+  const replacement = { driverId: 'other-driver', token: 'other-test_' + 'y'.repeat(24) };
+  connect(replacement);
+  const next = TestSocket.latest;
+  next.open('buddee.driver.v1');
+  expect(next.protocols).toEqual(['buddee.driver.v1', `bearer.${replacement.token}`]);
+  expect(next.send).not.toHaveBeenCalled();
+  restored.reply(response);
+  expect(rows).toHaveLength(1);
+  expect(JSON.stringify([...status.mock.calls, ...error.mock.calls])).not.toContain(fakeDriver.token);
+  bridge.disconnect();
+});
 
 it('resumes snapshots without duplicate recommendations or order confirmations', () => {
   vi.stubGlobal('WebSocket', TestSocket);

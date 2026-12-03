@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Mic, MicOff, Send, UserCheck, Volume2, VolumeX } from 'lucide-react';
-import type { VoskVoiceState } from '../voice/voskVoiceInput';
+import type { VoiceControl } from '../voice/hybridVoice';
 
 interface DriverInputBarProps {
   isListening: boolean;
@@ -8,7 +8,7 @@ interface DriverInputBarProps {
   voiceError: string | null;
   passengerInCar: boolean;
   soundEnabled: boolean;
-  voiceStatus: VoskVoiceState;
+  voiceControl: VoiceControl;
   onPrepareVoice: () => void;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
@@ -24,7 +24,7 @@ export function DriverInputBar({
   voiceError,
   passengerInCar,
   soundEnabled,
-  voiceStatus,
+  voiceControl,
   onPrepareVoice,
   onToggleMic,
   onSendText,
@@ -40,14 +40,6 @@ export function DriverInputBar({
     setText('');
   };
 
-  const micLabel = voiceStatus === 'requesting' || voiceStatus === 'processing'
-    ? 'Отменить' : isListening ? 'Стоп' : 'Голос';
-  const canPrepare = voiceStatus === 'idle' || voiceStatus === 'error';
-  const voiceStatusText = {
-    idle: '', error: '', preparing: 'Подготовка Vosk и Piper…', ready: 'Голос готов',
-    requesting: 'Ожидание разрешения микрофона…', listening: 'Vosk слушает', processing: 'Обработка речи…',
-  }[voiceStatus];
-
   return (
     <footer className="input-bar">
       {(interimSpeech || voiceError) && (
@@ -55,7 +47,7 @@ export function DriverInputBar({
           {voiceError || `Распознавание: «${interimSpeech}»`}
         </div>
       )}
-      {voiceStatusText && <div role="status">{voiceStatusText}</div>}
+      {voiceControl.statusText && <div role="status">{voiceControl.statusText}</div>}
 
       <div className="quick-chips">
         <button
@@ -78,13 +70,13 @@ export function DriverInputBar({
           {soundEnabled ? 'Озвучка вкл' : 'Без звука'}
         </button>
 
-        {canPrepare && (
+        {voiceControl.canPrepare && (
           <button
             type="button"
             className="btn btn-chip"
             onClick={onPrepareVoice}
           >
-            {voiceStatus === 'error' ? 'Повторить подготовку голоса' : 'Подготовить голос'}
+            Подготовить Vosk
           </button>
         )}
 
@@ -105,12 +97,12 @@ export function DriverInputBar({
           type="button"
           className={`mic-btn ${isListening ? 'listening' : ''}`}
           onClick={onToggleMic}
-          title={micLabel}
-          aria-label={micLabel}
-          disabled={canPrepare || voiceStatus === 'preparing'}
+          title={voiceControl.label}
+          aria-label={voiceControl.label}
+          disabled={voiceControl.disabled}
         >
           {isListening ? <MicOff size={18} /> : <Mic size={18} />}
-          <span className="hide-mobile">{micLabel}</span>
+          <span className="hide-mobile">{voiceControl.label}</span>
         </button>
 
         <input

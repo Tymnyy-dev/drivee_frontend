@@ -3,6 +3,8 @@ import { useSimulator } from '../simulation/SimulatorProvider';
 import type { AssistantMode } from '../hooks/useShiftSimulator';
 import type { PlaybackSpeed } from '../types/simulator';
 import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
+import { DEFAULT_WS_URL } from '../assistant/wsConfig';
+import type { RecognitionMode } from '../voice/hybridVoice';
 
 const speeds: PlaybackSpeed[] = [1, 2, 5, 10];
 const socketLabels: Record<WsConnectionStatus, string> = {
@@ -10,17 +12,27 @@ const socketLabels: Record<WsConnectionStatus, string> = {
   connecting: 'Подключение',
   restoring: 'Отправка снимков смены',
   connected: 'Подключено',
-  reconnecting: 'Переподключение',
+  reconnecting: 'Соединение потеряно. Переподключение',
   error: 'Ошибка',
+  'auth-error': 'Ошибка авторизации',
+  'handshake-error': 'Подключение отклонено или недоступно',
 };
 
-export function SimulationControls() {
+export function SimulationControls({ serverReplay }: { serverReplay: boolean }) {
   const sim = useSimulator();
   const { dataset, timeline } = sim;
-  const socketRequested = sim.wsStatus !== 'disconnected' && sim.wsStatus !== 'error';
+  const socketRequested = ['connecting', 'restoring', 'connected', 'reconnecting'].includes(sim.wsStatus);
+  const otherMode = new URL(window.location.href);
+  if (serverReplay) otherMode.searchParams.set('replay', 'csv');
+  else otherMode.searchParams.delete('replay');
 
   return (
     <div className="demo-control-stack">
+      <section>
+        <p>{serverReplay ? 'Серверный прогон' : 'Локальная CSV-демонстрация'}</p>
+        <a href={otherMode.href}>{serverReplay ? 'Открыть CSV-демо' : 'Открыть серверный прогон'}</a>
+      </section>
+      {!serverReplay && <>
       <section>
         <h2>Смена</h2>
         <label className="demo-field">
@@ -69,6 +81,7 @@ export function SimulationControls() {
             onClick={() => sim.setSpeed(speed)}>{speed}×</button>)}
         </div>
       </section>
+      </>}
       <section>
         <h2>Buddee</h2>
         <label className="demo-field">
@@ -78,12 +91,26 @@ export function SimulationControls() {
             <option value="ws">WebSocket</option>
           </select>
         </label>
+        {!serverReplay && <label className="demo-field">
+          Распознавание речи
+          <select value={sim.recognitionMode} onChange={event => sim.setRecognitionMode(event.target.value as RecognitionMode)}>
+            <option value="auto">Авто</option>
+            <option value="whisper">Whisper (сервер)</option>
+            <option value="vosk">Vosk (локально)</option>
+          </select>
+        </label>}
         {sim.assistantMode === 'ws' && <>
-          <label className="demo-field">Адрес WebSocket
-            <input value={sim.wsUrl} onChange={(event) => sim.setWsUrl(event.target.value)} />
+          <p>{DEFAULT_WS_URL}</p>
+          <label className="demo-field">ID водителя
+            <input autoComplete="off" value={sim.wsCredentials.driverId}
+              onChange={event => sim.editWsCredentials('driverId', event.target.value)} />
           </label>
-          <p role="status">WebSocket · {socketLabels[sim.wsStatus]}</p>
-          <button className="btn" onClick={socketRequested ? sim.disconnectWs : sim.connectWs}>
+          <label className="demo-field">Токен водителя
+            <input type="password" autoComplete="off" spellCheck={false} value={sim.wsCredentials.token}
+              onChange={event => sim.editWsCredentials('token', event.target.value)} />
+          </label>
+          <p role="status">WebSocket · {sim.wsConfigured ? socketLabels[sim.wsStatus] : 'Не настроено'}</p>
+          <button className="btn" disabled={!sim.wsConfigured} onClick={socketRequested ? sim.disconnectWs : sim.connectWs}>
             {socketRequested ? 'Отключить' : 'Подключить'}
           </button>
           {sim.wsError && <p role="alert">{sim.wsError}</p>}

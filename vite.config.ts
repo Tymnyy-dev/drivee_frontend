@@ -1,9 +1,17 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type ProxyOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const isolationHeaders = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
+const replayProxy: Record<string, ProxyOptions> = {
+  '^/api/replay$': {
+    target: 'https://tymnyy.tw1.ru',
+    changeOrigin: true,
+    bypass: request => request.method === 'POST' ? undefined : false,
+  },
 };
 
 export default defineConfig(({ mode }) => ({
@@ -17,6 +25,7 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     host: true,
     headers: isolationHeaders,
+    proxy: replayProxy,
   },
-  preview: { headers: isolationHeaders },
+  preview: { headers: isolationHeaders, proxy: replayProxy },
 }));

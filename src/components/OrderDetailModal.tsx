@@ -1,20 +1,21 @@
 import { Minus, Plus } from 'lucide-react';
 import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
 import type { OrderSnapshot } from '../types/ws';
+import type { HistoricalOrder } from '../replay/replayFeed';
 
-interface OrderDetailModalProps {
-  order: OrderSnapshot;
-  onAccept: (price: number | null) => void;
-  onBid: (bid: number) => void;
-  onSkip: () => void;
+type OrderActions = {
+  accept: (price: number | null) => void;
+  bid: (bid: number) => void;
+  skip: () => void;
+};
+
+type OrderDetailModalProps = {
   onClose: () => void;
-}
+} & ({ order: OrderSnapshot; actions: OrderActions } | { order: HistoricalOrder; actions?: never });
 
 export function OrderDetailModal({
   order,
-  onAccept,
-  onBid,
-  onSkip,
+  actions,
   onClose,
 }: OrderDetailModalProps) {
   const basePrice = order.passenger_price ?? order.recommended_price ?? 300;
@@ -77,39 +78,41 @@ export function OrderDetailModal({
             <span className="ribbon-tag blue">{formatDistanceMeters(order.trip_distance_m)}</span>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary zakaz-btn-big"
-            onClick={() => {
-              onAccept(order.passenger_price);
-              onClose();
-            }}
-          >
-            Принять за {basePrice} ₽
-          </button>
+          {actions ? <>
+            <button
+              type="button"
+              className="btn btn-primary zakaz-btn-big"
+              onClick={() => {
+                actions.accept(order.passenger_price);
+                onClose();
+              }}
+            >
+              Принять за {basePrice} ₽
+            </button>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                onBid(higherBid);
-                onClose();
-              }}
-            >
-              Ставить {higherBid} ₽
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                onSkip();
-                onClose();
-              }}
-            >
-              Пропустить
-            </button>
-          </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  actions.bid(higherBid);
+                  onClose();
+                }}
+              >
+                Ставить {higherBid} ₽
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  actions.skip();
+                  onClose();
+                }}
+              >
+                Пропустить
+              </button>
+            </div>
+          </> : <p>Исторический заказ доступен только для просмотра.</p>}
 
           <button type="button" className="btn btn-secondary-dark zakaz-btn-big" onClick={onClose}>
             Закрыть

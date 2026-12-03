@@ -5,7 +5,7 @@ import type { DriverFilters } from '../types/ws';
 import { DriverInputBar } from './DriverInputBar';
 import { VoiceDiagnostics } from './VoiceDiagnostics';
 import { isVoiceTestProfile } from '../voice/voiceDiagnostics';
-import type { VoskVoiceState } from '../voice/voskVoiceInput';
+import type { VoiceControl } from '../voice/hybridVoice';
 
 export type RightTab = 'transcript' | 'skipped';
 
@@ -21,7 +21,7 @@ interface RightPanelProps {
   voiceError: string | null;
   passengerInCar: boolean;
   soundEnabled: boolean;
-  voiceStatus: VoskVoiceState;
+  voiceControl: VoiceControl;
   onPrepareVoice: () => void;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
@@ -42,7 +42,7 @@ export function RightPanel({
   voiceError,
   passengerInCar,
   soundEnabled,
-  voiceStatus,
+  voiceControl,
   onPrepareVoice,
   onToggleMic,
   onSendText,
@@ -206,7 +206,7 @@ export function RightPanel({
         voiceError={voiceError}
         passengerInCar={passengerInCar}
         soundEnabled={soundEnabled}
-        voiceStatus={voiceStatus}
+        voiceControl={voiceControl}
         onPrepareVoice={onPrepareVoice}
         onToggleMic={onToggleMic}
         onSendText={onSendText}

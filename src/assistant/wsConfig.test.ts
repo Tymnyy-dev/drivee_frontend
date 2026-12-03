@@ -1,20 +1,17 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { getInitialWsUrl } from './wsConfig';
+import { expect, it } from 'vitest';
+import { DEFAULT_WS_URL, validateDriverCredentials } from './wsConfig';
 
-afterEach(() => vi.unstubAllEnvs());
-
-it.each(['development', 'production'])('starts with the secure Buddee URL in %s', (mode) => {
-  vi.stubEnv('MODE', mode);
-  vi.stubEnv('VITE_BUDDEE_WS_URL', undefined);
-  expect(getInitialWsUrl()).toBe('wss://tymnyy.tw1.ru/ws/shift');
+it('pins authenticated assistant traffic to the production assistant path', () => {
+  expect(DEFAULT_WS_URL).toBe('wss://tymnyy.tw1.ru/ws/shift');
 });
 
-it('uses a configured URL and trims surrounding whitespace', () => {
-  vi.stubEnv('VITE_BUDDEE_WS_URL', ' ws://localhost:8080/ws/shift  ');
-  expect(getInitialWsUrl()).toBe('ws://localhost:8080/ws/shift');
+it('trims credentials and preserves a string ID', () => {
+  const fakeToken = 'test-driver_' + 'a'.repeat(24);
+  expect(validateDriverCredentials({ token: ` ${fakeToken} `, driverId: ' 000001 ' }))
+    .toEqual({ token: fakeToken, driverId: '000001' });
 });
 
-it('uses the secure fallback when the override is blank', () => {
-  vi.stubEnv('VITE_BUDDEE_WS_URL', '   ');
-  expect(getInitialWsUrl()).toBe('wss://tymnyy.tw1.ru/ws/shift');
-});
+it.each(['', 'short', 'punctuation-is-not-valid.*', 'leading bearer with spaces'])(
+  'rejects an absent or malformed token',
+  token => expect(validateDriverCredentials({ token, driverId: 'driver-test' })).toBeNull(),
+);

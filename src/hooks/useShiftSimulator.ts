@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MockAssistant } from '../assistant/mockAssistant';
-import { getInitialWsUrl } from '../assistant/wsConfig';
+import { validateDriverCredentials, type DriverCredentials } from '../assistant/wsConfig';
 import { WsAssistantBridge, type WsConnectionStatus } from '../assistant/wsAssistantBridge';
 import { loadCsvFilesFromFileList, loadSampleShiftDataset } from '../core/csvLoader';
 import { mergeDriverState, type DriverState } from '../core/driverState';
@@ -25,9 +25,11 @@ import { PiperSpeechOutput, piperSpeechRates, type PiperSpeechRate } from '../vo
 import type { VoiceTiming } from '../voice/voiceInput';
 import { VoicePlaybackQueue } from '../voice/voicePlaybackQueue';
 import { resolveVoiceOrderTarget, type PresentedOrder, type VoiceOrderContext } from '../voice/voiceOrderContext';
-import { prepareVoiceEngines } from '../voice/prepareVoiceEngines';
 import { maySpeakReply } from '../voice/voiceReplyPolicy';
 import { VoskVoiceInput, type VoskVoiceState } from '../voice/voskVoiceInput';
+import { WhisperAudioSession, type WhisperAudioState } from '../voice/whisperAudioSession';
+import { selectRecognitionEngine, VoiceTurnOwner, whisperTranscriptEntry,
+  type RecognitionMode, type VoiceControl } from '../voice/hybridVoice';
 
 export type AssistantMode = 'mock' | 'ws';
 
@@ -72,7 +74,8 @@ export function useShiftSimulator() {
   const [decisionsByOrder, renderDecisions] = useState<Record<number, DriverDecision>>({});
 
   const [assistantMode, setAssistantMode] = useState<AssistantMode>('mock');
-  const [wsUrl, setWsUrl] = useState(getInitialWsUrl);
+  const [wsCredentials, setWsCredentials] = useState<DriverCredentials>({ token: '', driverId: '' });
+  const restoreWsContext = useRef(false);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [wsError, setWsError] = useState<string | null>(null);
 
@@ -80,6 +83,11 @@ export function useShiftSimulator() {
   const [voiceStatus, setVoiceStatus] = useState<VoskVoiceState>('idle');
   const [interimSpeech, setInterimSpeech] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [recognitionMode, setRecognitionModeState] = useState<RecognitionMode>('auto');
+  const [whisperState, setWhisperState] = useState<WhisperAudioState | null>(null);
+  const whisperFallbackRef = useRef(false);
+  const whisperSessionRef = useRef<WhisperAudioSession | null>(null);
+  const voiceTurns = useRef(new VoiceTurnOwner()).current;
 
   const timeline = useMemo(() => (dataset ? buildTimeline(dataset) : null), [dataset]);
 
@@ -101,6 +109,7 @@ export function useShiftSimulator() {
   const speakingOrderRef = useRef<PresentedOrder | null>(null);
   const piperReadyRef = useRef(false);
   const voicePreparationRef = useRef<Promise<void> | null>(null);
+  const piperPreparationRef = useRef<Promise<void> | null>(null);
   const activeVoiceCommandRef = useRef<string | null>(null);
   const voiceInputRef = useRef<VoskVoiceInput | null>(null);
   const voiceCommandRef = useRef<(text: string, realTs: string, orderId?: number, timing?: VoiceTiming) => void>(() => {});
@@ -137,15 +146,22 @@ export function useShiftSimulator() {
   }, [speechQueue]);
 
   const resetVoiceContext = useCallback(() => {
-    const hadContext = voiceContextRef.current !== null;
+    const whisper = whisperSessionRef.current;
+    const resultPending = whisper?.state.phase === 'waiting-transcript' || whisper?.state.phase === 'unconfirmed';
+    whisperSessionRef.current = null;
+    voiceTurns.clear();
+    whisper?.dispose();
+    setWhisperState(previous => resultPending
+      ? { phase: 'unconfirmed', message: 'Результат команды не подтверждён.' }
+      : previous?.phase === 'unconfirmed' ? previous : null);
     voiceGenerationRef.current++;
     voiceContextRef.current = null;
-    if (hadContext) voiceInputRef.current?.cancel();
+    voiceInputRef.current?.cancel();
     heardOrderRef.current = null;
     speakingOrderRef.current = null;
     speechQueue.cancel('context-reset');
     speechQueue.setRecording(false);
-  }, [speechQueue]);
+  }, [speechQueue, voiceTurns]);
 
   const setSoundEnabled = useCallback((update: boolean | ((enabled: boolean) => boolean)) => {
     const enabled = typeof update === 'function' ? update(soundEnabledRef.current) : update;
@@ -233,8 +249,8 @@ export function useShiftSimulator() {
             : driverStateRef.current.passenger_in_car ? 'passenger' : 'not-authorized-to-speak');
           return;
         }
-        if (assistantModeRef.current === 'ws') {
-          void piper.speak(input.text, { commandId, replyId, rate: speechRatesRef.current.reply })
+        if (assistantModeRef.current === 'ws' && voiceTurns.current?.engine !== 'whisper') {
+          void piper.speak(input.text, { commandId, replyId, rate: speechRatesRef.current.reply, isCurrent: canSpeak })
             .catch(() => setVoiceError('Piper не смог озвучить ответ.'));
           return;
         }
@@ -326,7 +342,7 @@ export function useShiftSimulator() {
         });
       },
     };
-  }, [appendTranscriptAndLog, applyDriverState, nextEventId, setActiveNotification, setDecisions, speechQueue]);
+  }, [appendTranscriptAndLog, applyDriverState, nextEventId, setActiveNotification, setDecisions, speechQueue, voiceTurns]);
 
   const assistantApiRef = useRef<AssistantApi>(createAssistantApi());
   assistantApiRef.current = createAssistantApi();
@@ -343,6 +359,8 @@ export function useShiftSimulator() {
       setWsError(detail ?? null);
       if (status !== 'connected' && assistantModeRef.current === 'ws') {
         setIsPlaying(false);
+        cancelSpeech('connection-lost');
+        if (voiceTurns.current?.engine === 'vosk') resetVoiceContext();
       }
     }, setWsError, economics);
     wsBridgeRef.current = bridge;
@@ -356,10 +374,11 @@ export function useShiftSimulator() {
       speechOutRef.current = null;
       piperReadyRef.current = false;
       voicePreparationRef.current = null;
+      piperPreparationRef.current = null;
       voiceInputRef.current?.dispose();
       voiceInputRef.current = null;
     };
-  }, [cancelSpeech, resetVoiceContext, setIsPlaying]);
+  }, [cancelSpeech, resetVoiceContext, setIsPlaying, voiceTurns]);
 
   const dispatchToAssistant = useCallback((event: AssistantBusEvent) => {
     if (event.type === 'shift_start') {
@@ -804,6 +823,7 @@ export function useShiftSimulator() {
     (rawText: string, explicitRealTs?: string, orderId?: number, timing?: VoiceTiming) => {
       const text = assistantModeRef.current === 'ws' ? rawText : rawText.trim();
       if (!text.trim() || !datasetRef.current) return;
+      if (timing && assistantModeRef.current === 'ws' && !wsBridgeRef.current?.hasCommandContext()) return;
       const isMockVoice = Boolean(timing && assistantModeRef.current === 'mock');
       const context = isMockVoice ? voiceContextRef.current : null;
       if (isMockVoice && (!context || context.generation !== voiceGenerationRef.current)) return;
@@ -887,62 +907,138 @@ export function useShiftSimulator() {
     voiceCommandRef.current = sendDriverText;
   }, [sendDriverText]);
 
+  const preparePiper = useCallback(() => {
+    if (piperPreparationRef.current) return;
+    const piper = speechOutRef.current ??= new PiperSpeechOutput();
+    const pending = Promise.all([piper.unlock(), piper.prepare()]).then(([, info]) => {
+      if (speechOutRef.current !== piper) return;
+      piperReadyRef.current = true;
+      performance.mark('buddee.voice.prepared', { detail: info });
+    }).catch(() => {
+      if (speechOutRef.current === piper) {
+        piperReadyRef.current = false;
+        setVoiceError(previous => previous ?? 'Piper недоступен. Текстовые ответы остаются в диалоге.');
+      }
+    }).finally(() => {
+      if (piperPreparationRef.current === pending) piperPreparationRef.current = null;
+    });
+    piperPreparationRef.current = pending;
+  }, []);
+
   const prepareVoice = useCallback(() => {
     if (voicePreparationRef.current) return voicePreparationRef.current;
-    const piper = speechOutRef.current ??= new PiperSpeechOutput();
     setVoiceError(null);
+    preparePiper();
     voiceInputRef.current ??= new VoskVoiceInput({
       onStatus: (status) => {
-        if (status !== 'ready' || piperReadyRef.current) setVoiceStatus(status);
+        setVoiceStatus(status);
         setIsListening(status === 'listening');
         if (status === 'ready' || status === 'error') {
+          const turn = voiceTurns.current;
+          if (turn?.engine !== 'vosk') return;
           const endedContext = voiceContextRef.current;
           queueMicrotask(() => {
-            if (!endedContext || voiceContextRef.current !== endedContext) return;
-            voiceContextRef.current = null;
+            if (voiceTurns.current !== turn) return;
+            voiceTurns.clear(turn);
+            if (voiceContextRef.current === endedContext) voiceContextRef.current = null;
             speechQueue.setRecording(false);
           });
         }
       },
       onInterimText: setInterimSpeech,
       onError: (message) => setVoiceError(message || null),
-      onFinalText: (text, realTs, timing) => voiceCommandRef.current(text, realTs, undefined, timing),
+      onFinalText: (text, realTs, timing) => {
+        const turn = voiceTurns.current;
+        if (turn && voiceTurns.consume(turn, 'vosk')) voiceCommandRef.current(text, realTs, undefined, timing);
+      },
     });
     const vosk = voiceInputRef.current;
     setVoiceStatus('preparing');
-    const pending = prepareVoiceEngines(piper, vosk).then((info) => {
-      if (speechOutRef.current !== piper || !info) return;
-      piperReadyRef.current = true;
-      performance.mark('buddee.voice.prepared', { detail: info });
-      setVoiceStatus('ready');
-    }).catch(() => {
-      if (speechOutRef.current !== piper) return;
-      piperReadyRef.current = false;
-      setVoiceError('Не удалось подготовить Piper. Проверьте локальные ресурсы и повторите попытку.');
-      setVoiceStatus('error');
-    }).finally(() => {
+    const pending = vosk.prepare().finally(() => {
       if (voicePreparationRef.current === pending) voicePreparationRef.current = null;
     });
     voicePreparationRef.current = pending;
     return pending;
-  }, [speechQueue]);
+  }, [preparePiper, speechQueue, voiceTurns]);
+
+  const startWhisper = useCallback((bridge: WsAssistantBridge) => {
+    const turn = voiceTurns.begin(nextEventId('drv'), 'whisper');
+    if (!turn) return;
+    cancelSpeech('recording-start');
+    setVoiceError(null);
+    setInterimSpeech('');
+    activeVoiceCommandRef.current = turn.id;
+    speechQueue.setRecording(true);
+    const session = new WhisperAudioSession({
+      openChannel: listener => bridge.openAudioChannel(listener),
+      currentTs: () => formatVirtualTs(currentMsRef.current),
+      onState: state => {
+        if (voiceTurns.current !== turn) return;
+        setWhisperState(state);
+        if (state.phase === 'error' && state.offerVosk) whisperFallbackRef.current = true;
+        if (state.phase === 'waiting-transcript' || state.phase === 'error' ||
+            state.phase === 'unconfirmed' || state.phase === 'cancelled') speechQueue.setRecording(false);
+        if (state.phase === 'transcribed') {
+          const entry = whisperTranscriptEntry(voiceTurns, turn, state, formatRealTs());
+          if (entry) appendTranscriptAndLog(entry);
+        }
+      },
+      onReply: (reply, raw) => {
+        if (voiceTurns.current === turn && reply.id) {
+          bridge.applyAudioReply(raw, reply.id, turn.id, assistantApiRef.current);
+        }
+      },
+    });
+    whisperSessionRef.current = session;
+    preparePiper();
+    void session.start();
+  }, [appendTranscriptAndLog, cancelSpeech, nextEventId, preparePiper, speechQueue, voiceTurns]);
 
   const toggleMicrophone = useCallback(async () => {
-    const voice = voiceInputRef.current;
-    if (!piperReadyRef.current || !voice || voice.state === 'idle' || voice.state === 'error') {
-      await prepareVoice();
-      return;
+    const whisper = whisperSessionRef.current;
+    if (whisper) {
+      switch (whisper.state.phase) {
+        case 'recording': await whisper.stop(); return;
+        case 'preparing':
+        case 'waiting-start':
+        case 'flushing': whisper.cancel(); return;
+        case 'waiting-transcript': return;
+        default:
+          resetVoiceContext();
+          cancelSpeech('next-voice-turn');
+      }
     }
-    if (voice.state === 'requesting' || voice.state === 'processing') {
+    const voice = voiceInputRef.current;
+    if (voice?.state === 'requesting' || voice?.state === 'processing') {
       voice.cancel();
       return;
     }
-    if (voice.state === 'listening') {
+    if (voice?.state === 'listening') {
       voice.stop();
       return;
     }
-    if (voice.state !== 'ready') return;
-    void speechOutRef.current?.unlock().catch(() => setVoiceError('Не удалось включить звук.'));
+    if (voiceTurns.current || !datasetRef.current) return;
+    const bridge = wsBridgeRef.current;
+    const server = assistantModeRef.current === 'ws';
+    const engine = selectRecognitionEngine(recognitionMode, server,
+      Boolean(bridge?.canStartVoiceAudio()), typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined',
+      whisperFallbackRef.current);
+    if (!engine || (server && !bridge?.hasCommandContext())) {
+      setVoiceError(engine ? 'Для голосовой команды подключите помощника и начните CSV-смену.'
+        : 'Whisper недоступен. Проверьте подключение или выберите Vosk для новой записи.');
+      return;
+    }
+    if (engine === 'whisper' && bridge) {
+      startWhisper(bridge);
+      return;
+    }
+    setWhisperState(null);
+    if (!voice || voice.state === 'idle' || voice.state === 'error') {
+      await prepareVoice();
+      return;
+    }
+    if (voice.state !== 'ready' || !voiceTurns.begin(nextEventId('voice'), 'vosk')) return;
+    preparePiper();
     if (assistantModeRef.current === 'mock') {
       const order = activeNotification?.eventId
         ? speakingOrderRef.current && speakingOrderRef.current.orderId !== activeNotification.order_id
@@ -958,13 +1054,43 @@ export function useShiftSimulator() {
       cancelSpeech('recording-start');
     }
     await voice.start();
-  }, [activeNotification, cancelSpeech, prepareVoice, speechQueue]);
+  }, [activeNotification, cancelSpeech, nextEventId, preparePiper, prepareVoice, recognitionMode,
+    resetVoiceContext, speechQueue, startWhisper, voiceTurns]);
+
+  const setRecognitionMode = useCallback((mode: RecognitionMode) => {
+    whisperFallbackRef.current = false;
+    resetVoiceContext();
+    cancelSpeech('recognition-mode-changed');
+    setVoiceError(null);
+    setRecognitionModeState(mode);
+  }, [cancelSpeech, resetVoiceContext]);
+
+  const leaveVoiceScreen = useCallback(() => {
+    if (!voiceTurns.current) return;
+    resetVoiceContext();
+    cancelSpeech('left-voice-screen');
+  }, [cancelSpeech, resetVoiceContext, voiceTurns]);
+
+  const editWsCredentials = useCallback((field: keyof DriverCredentials, value: string) => {
+    wsBridgeRef.current?.discardDriverSession();
+    restoreWsContext.current = true;
+    whisperFallbackRef.current = false;
+    setIsPlaying(false);
+    cancelSpeech();
+    resetVoiceContext();
+    voiceInputRef.current?.cancel();
+    setWsCredentials(previous => ({ ...previous, [field]: value }));
+  }, [cancelSpeech, resetVoiceContext, setIsPlaying]);
 
   const connectWs = useCallback(() => {
     if (assistantModeRef.current !== 'ws') return;
+    const credentials = validateDriverCredentials(wsCredentials);
+    if (!credentials || !wsBridgeRef.current) return;
     setWsError(null);
-    wsBridgeRef.current?.connect(wsUrl, () => formatVirtualTs(currentMsRef.current), () => driverStateRef.current);
-  }, [wsUrl]);
+    if (restoreWsContext.current && shiftPhase === 'active') seekTo(currentMsRef.current);
+    restoreWsContext.current = false;
+    wsBridgeRef.current.connectDriver(credentials, () => formatVirtualTs(currentMsRef.current), () => driverStateRef.current);
+  }, [seekTo, shiftPhase, wsCredentials]);
 
   const disconnectWs = useCallback(() => {
     wsBridgeRef.current?.disconnect();
@@ -999,6 +1125,40 @@ export function useShiftSimulator() {
       order_id: cur.order_id,
     });
   }, [dispatchToAssistant, nextEventId, setActiveNotification]);
+
+  const whisperPhase = whisperState?.phase;
+  const selectedEngine = selectRecognitionEngine(recognitionMode, assistantMode === 'ws',
+    Boolean(wsBridgeRef.current?.canStartVoiceAudio()),
+    typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined', whisperFallbackRef.current);
+  const canPrepare = selectedEngine === 'vosk' && (voiceStatus === 'idle' || voiceStatus === 'error');
+  const listening = whisperState ? whisperPhase === 'recording' : isListening;
+  const voiceControl: VoiceControl = whisperState ? {
+    label: whisperPhase === 'recording' ? 'Остановить запись'
+      : whisperPhase === 'preparing' || whisperPhase === 'waiting-start' || whisperPhase === 'flushing'
+        ? 'Отменить' : whisperPhase === 'waiting-transcript' ? 'Ожидаем ответ' : 'Новая фраза',
+    statusText: ({
+      idle: '', preparing: 'Подготовка Whisper и микрофона…', 'waiting-start': 'Ожидание готовности Whisper…',
+      recording: 'Whisper записывает', flushing: 'Завершение записи…',
+      'waiting-transcript': 'Whisper обрабатывает речь на сервере…',
+      transcribed: 'Транскрипция получена', error: '', unconfirmed: '', cancelled: 'Запись отменена',
+    })[whisperState.phase],
+    disabled: whisperPhase === 'waiting-transcript',
+    canPrepare: false,
+  } : {
+    label: voiceStatus === 'requesting' || voiceStatus === 'processing' ? 'Отменить распознавание'
+      : isListening ? 'Остановить запись' : canPrepare ? 'Подготовить Vosk' : 'Включить микрофон',
+    statusText: ({
+      idle: '', error: '', preparing: 'Подготовка Vosk…', ready: 'Vosk готов',
+      requesting: 'Ожидание разрешения микрофона…', listening: 'Vosk слушает', processing: 'Обработка речи…',
+    })[voiceStatus],
+    disabled: voiceStatus === 'preparing' && selectedEngine === 'vosk',
+    canPrepare,
+  };
+  const recognitionError = whisperState?.phase === 'unconfirmed'
+    ? `${whisperState.message} Проверьте состояние перед повтором действия.`
+    : whisperState?.phase === 'error'
+      ? `${whisperState.message}${whisperState.offerVosk ? ' Vosk можно использовать для новой записи.' : ''}`
+      : voiceError;
 
   return {
     dataset,
@@ -1046,19 +1206,23 @@ export function useShiftSimulator() {
 
     assistantMode,
     setAssistantMode: selectAssistantMode,
-    wsUrl,
-    setWsUrl,
+    wsCredentials,
+    editWsCredentials,
+    wsConfigured: validateDriverCredentials(wsCredentials) !== null,
     wsStatus,
     wsError,
     connectWs,
     disconnectWs,
 
-    isListening,
+    isListening: listening,
     interimSpeech,
-    voiceError,
-    voiceStatus,
+    voiceError: recognitionError,
+    voiceControl,
+    recognitionMode,
+    setRecognitionMode,
     prepareVoice,
     toggleMicrophone,
+    leaveVoiceScreen,
     sendDriverText,
     exportLogCsv,
   };

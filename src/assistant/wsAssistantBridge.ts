@@ -5,6 +5,8 @@ import type { ClientWsMessage, DriverEconomics } from '../types/ws';
 import { encodeShiftMessage, makeShiftMessage, shiftEconomics, shiftFilters } from './shiftProtocol';
 import { parseShiftReply } from './shiftReplies';
 import { ShiftSocket, type WsConnectionStatus } from './shiftSocket';
+import { DEFAULT_WS_URL, validateDriverCredentials, type DriverCredentials } from './wsConfig';
+import type { AudioChannel, AudioChannelListener } from './whisperProtocol';
 
 export type { WsConnectionStatus } from './shiftSocket';
 
@@ -20,20 +22,75 @@ export class WsAssistantBridge implements AssistantPlugin {
   private shiftGeneration = 0;
   private readonly skippedOrderIds = new Set<number>();
   private readonly recentAssistantMessages = new Set<string>();
+  private audioListener?: AudioChannelListener;
 
   constructor(
     onStatus: (status: WsConnectionStatus, detail?: string) => void,
     private readonly onError: (detail: string) => void,
     private readonly economics?: unknown,
   ) {
-    this.transport = new ShiftSocket(onStatus, raw => this.receive(raw));
+    this.transport = new ShiftSocket((status, detail) => {
+      if (status !== 'connected') this.retireAudioChannel();
+      if (detail === undefined) onStatus(status);
+      else onStatus(status, detail);
+    }, raw => {
+      if (!this.audioListener?.message(raw)) this.receive(raw);
+    });
+  }
+
+  openAudioChannel(listener: AudioChannelListener): AudioChannel {
+    if (this.audioListener || !this.transport.isDriverReady()) throw new Error('Аудиоканал недоступен');
+    this.audioListener = listener;
+    return {
+      send: frame => {
+        if (this.audioListener !== listener) throw new Error('Аудиоканал закрыт');
+        this.transport.sendAudio(frame);
+      },
+      close: () => {
+        if (this.audioListener === listener) this.audioListener = undefined;
+      },
+    };
+  }
+
+  hasCommandContext(): boolean {
+    return this.shift !== null && this.isConnected();
+  }
+
+  canStartVoiceAudio(): boolean {
+    return this.hasCommandContext() && this.transport.isDriverReady();
+  }
+
+  private retireAudioChannel(): void {
+    const listener = this.audioListener;
+    this.audioListener = undefined;
+    listener?.disconnected();
+  }
+
+  applyAudioReply(raw: string, audioEventId: string, commandId: string, api: AssistantApi): void {
+    if (!this.audioListener || !this.hasCommandContext()) return;
+    this.receive(raw, { audioEventId, commandId, api });
   }
 
   connect(url: string, currentTs: () => string, currentDriverState: () => DriverState): void {
     this.transport.connect(url, () => this.prepareRestore(currentTs, currentDriverState));
   }
 
+  connectDriver(input: DriverCredentials, currentTs: () => string, currentDriverState: () => DriverState): void {
+    const credentials = validateDriverCredentials(input);
+    if (!credentials) {
+      this.disconnect();
+      this.onError('Введите ID водителя и токен в допустимом формате.');
+      return;
+    }
+    this.transport.connect(DEFAULT_WS_URL, () => this.prepareRestore(currentTs, currentDriverState), credentials.token);
+  }
+
   disconnect(): void {
+    this.transport.disconnect();
+  }
+
+  discardDriverSession(): void {
+    this.reset();
     this.transport.disconnect();
   }
 
@@ -143,7 +200,7 @@ export class WsAssistantBridge implements AssistantPlugin {
     }
   }
 
-  private receive(raw: string): void {
+  private receive(raw: string, audio?: { audioEventId: string; commandId: string; api: AssistantApi }): void {
     let msg;
     try {
       msg = parseShiftReply(raw);
@@ -151,14 +208,20 @@ export class WsAssistantBridge implements AssistantPlugin {
       this.onError(`Некорректное сообщение от Buddee: ${(error as Error).message}`);
       return;
     }
-    if (!msg || (msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`))) return;
+    if (!msg) return;
+    if (audio ? msg.reply_to_event_id !== audio.audioEventId
+      : msg.reply_to_event_id && !msg.reply_to_event_id.startsWith(`${this.shiftGeneration}:`)) return;
     if (msg.type === 'error') {
+      if (this.shift && msg.reply_to_event_id === `${this.shiftGeneration}:${this.shift.event_id}`) {
+        this.clearSnapshots();
+        this.retireAudioChannel();
+      }
       // The server error can contain input or credentials. Do not display its raw fields.
       this.onError('Buddee вернул ошибку обработки команды.');
       return;
     }
 
-    const api = this.api;
+    const api = audio?.api ?? this.api;
     if (!api || !this.shift) return;
     switch (msg.type) {
       case 'assistant_message': {
@@ -170,7 +233,7 @@ export class WsAssistantBridge implements AssistantPlugin {
           if (!oldest.done) this.recentAssistantMessages.delete(oldest.value);
         }
         const { action, order_id, bid, text, speak } = msg.payload;
-        const replyToEventId = msg.reply_to_event_id?.slice(`${this.shiftGeneration}:`.length);
+        const replyToEventId = audio?.commandId ?? msg.reply_to_event_id?.slice(`${this.shiftGeneration}:`.length);
         api.say({ action, order_id, bid, text, speak, ts: msg.ts,
           ...(replyToEventId ? { replyToEventId } : {}) });
         break;

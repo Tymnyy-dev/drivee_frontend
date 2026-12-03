@@ -3,18 +3,19 @@ import { MoreVertical } from 'lucide-react';
 import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
 import { BlurFade } from './ui/blur-fade';
 import type { DriverDecision } from '../types/simulator';
-import type { DriverFilters, OrderSnapshot } from '../types/ws';
+import type { FeedOrder } from '../replay/replayFeed';
 
 interface FeedPanelProps {
-  driverZone: number | null;
-  radiusM: number;
-  orders: OrderSnapshot[];
+  driverZone: string | number | null;
+  radiusM: number | null;
+  orders: FeedOrder[];
   decisionsByOrder: Record<number, DriverDecision>;
-  skippedIds: Set<number>;
-  filters: DriverFilters;
+  skippedIds?: ReadonlySet<number>;
+  minPrice: number | null;
+  sourceTs?: string;
   recommendedIds?: ReadonlySet<number>;
   demoRecommendations?: boolean;
-  onSelectOrder: (order: OrderSnapshot) => void;
+  onSelectOrder: (order: FeedOrder) => void;
   mobileHidden: boolean;
 }
 
@@ -26,7 +27,8 @@ export function FeedPanel({
   orders,
   decisionsByOrder,
   skippedIds,
-  filters,
+  minPrice,
+  sourceTs,
   recommendedIds,
   demoRecommendations,
   onSelectOrder,
@@ -35,8 +37,8 @@ export function FeedPanel({
   const [pill, setPill] = useState<FeedFilterPill>('all');
 
   const visibleOrders = useMemo(() => {
-    if (pill === 'visible') {
-      return orders.filter((o) => !skippedIds.has(o.order_id));
+    if (pill === 'visible' && skippedIds) {
+      return orders.filter((o) => typeof o.order_id !== 'number' || !skippedIds.has(o.order_id));
     }
     if (pill === 'nearby') {
       return orders.filter((o) => o.pickup_m != null && o.pickup_m <= 1500);
@@ -46,6 +48,7 @@ export function FeedPanel({
 
   return (
     <section className={`panel ${mobileHidden ? 'mobile-hidden' : ''}`}>
+      {sourceTs && <time className="filter-pill" dateTime={sourceTs}>{sourceTs.replace('T', ' ')}</time>}
       <div className="filter-pills-row">
         <button
           type="button"
@@ -54,13 +57,13 @@ export function FeedPanel({
         >
           Все ({orders.length})
         </button>
-        <button
+        {skippedIds && <button
           type="button"
           className={`filter-pill ${pill === 'visible' ? 'active' : ''}`}
           onClick={() => setPill('visible')}
         >
           Подходящие
-        </button>
+        </button>}
         <button
           type="button"
           className={`filter-pill ${pill === 'nearby' ? 'active' : ''}`}
@@ -70,11 +73,11 @@ export function FeedPanel({
         </button>
         <span className="filter-pill" style={{ cursor: 'default', opacity: 0.9 }}>
           {driverZone != null ? `Зона ${driverZone}` : 'Зона —'} ·{' '}
-          {radiusM > 0 ? formatDistanceMeters(radiusM) : 'Радиус —'}
+          {radiusM != null && radiusM > 0 ? formatDistanceMeters(radiusM) : 'Радиус —'}
         </span>
-        {filters.min_price != null && (
+        {minPrice != null && (
           <span className="filter-pill" style={{ background: '#4d7c0f' }}>
-            От {filters.min_price} ₽
+            От {minPrice} ₽
           </span>
         )}
       </div>
@@ -87,10 +90,11 @@ export function FeedPanel({
         ) : (
           <div className="feed-list">
             {visibleOrders.map((order) => {
-              const decision = decisionsByOrder[order.order_id];
-              const isSkipped = skippedIds.has(order.order_id) || decision?.decision === 'skip';
+              const localId = typeof order.order_id === 'number' ? order.order_id : undefined;
+              const decision = localId === undefined ? undefined : decisionsByOrder[localId];
+              const isSkipped = (localId !== undefined && skippedIds?.has(localId)) || decision?.decision === 'skip';
               const isTaken = decision?.decision === 'accept' || decision?.decision === 'bid';
-              const isRecommended = recommendedIds?.has(order.order_id) && !decision && !isSkipped;
+              const isRecommended = localId !== undefined && recommendedIds?.has(localId) && !decision && !isSkipped;
 
               return (
                 <BlurFade key={order.order_id} delay={Math.min(visibleOrders.indexOf(order) * 0.035, 0.2)}>

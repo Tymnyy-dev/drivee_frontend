@@ -3,7 +3,10 @@ import { ArrowLeft, Mic, Settings2 } from 'lucide-react';
 import { getMockFilterReason } from '../assistant/mockAssistant';
 import { formatDistanceMeters, formatVirtualTs } from '../core/time';
 import { useSimulator } from '../simulation/SimulatorProvider';
-import type { OrderSnapshot } from '../types/ws';
+import type { FeedOrder } from '../replay/replayFeed';
+import { canStartReplay } from '../replay/replayClient';
+import { replayStatusLabels } from '../replay/replayProtocol';
+import type { useServerReplay } from '../replay/useServerReplay';
 
 const wave = [10, 18, 26, 34, 46, 34, 26, 18, 56, 18, 24, 38, 52, 38, 24, 16, 10];
 
@@ -20,27 +23,26 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
     .map(order => order.order_id));
 }
 
-export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
+export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder, replay }: {
   history: ReactNode;
   onBack: () => void;
   onSetup: () => void;
-  onSelectOrder: (order: OrderSnapshot) => void;
+  onSelectOrder: (order: FeedOrder) => void;
+  replay: ReturnType<typeof useServerReplay>;
 }) {
   const sim = useSimulator();
   const [showHistory, setShowHistory] = useState(false);
   const started = sim.shiftPhase === 'active';
   const ended = sim.shiftPhase === 'ended';
   const listening = sim.isListening;
-  const micLabel = sim.voiceStatus === 'requesting' || sim.voiceStatus === 'processing'
-    ? 'Отменить распознавание' : listening ? 'Выключить микрофон' : 'Включить микрофон';
   const recommendedIds = getRecommendedIds(sim);
   const orders = sim.feedOrders.filter((order) => !sim.decisionsByOrder[order.order_id]);
   const recommended = orders.filter((order) => recommendedIds.has(order.order_id));
   const others = orders.filter((order) => !recommendedIds.has(order.order_id));
-  const subtitle = listening ? 'Голосовой помощник' : ended ? 'Смена завершена'
+  const subtitle = listening ? 'Голосовой помощник' : replay ? 'Серверный прогон' : ended ? 'Смена завершена'
     : !started ? 'Перед сменой' : orders.length ? 'Лента заказов' : 'Между заказами';
 
-  const renderOrders = (items: OrderSnapshot[], highlighted: boolean) => items.map((order) => (
+  const renderOrders = (items: FeedOrder[], highlighted: boolean) => items.map((order) => (
     <button key={order.order_id} type="button" className={`buddee-queue-order${highlighted ? ' highlighted' : ''}`}
       onClick={() => onSelectOrder(order)}>
       <span className="buddee-order-number">#{order.order_id}</span>
@@ -71,9 +73,24 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
           <h2 role="status">Слушаю</h2>
           <p>Микрофон включён</p>
           <div className="buddee-transcription" aria-live="polite">
-            <small>Распознаю речь…</small>
+            <small>{sim.voiceControl.statusText}</small>
             {sim.interimSpeech && <div>{sim.interimSpeech}</div>}
           </div>
+        </> : replay ? <>
+          <h2>{replay.state?.prepared ? `Выбрана смена №${replay.state.prepared.shiftId}` : 'Серверная смена'}</h2>
+          {replay.state?.prepared && <p>Водитель №{replay.state.prepared.driverId} · {replay.state.prepared.start.replace('T', ' ')}</p>}
+          {replay.state?.runId && <p>{replay.state.shiftId && `Прогон смены №${replay.state.shiftId} · `}Событий {replay.sequence}</p>}
+          <p role="status">{replay.connection === 'connected'
+            ? replayStatusLabels[replay.state?.status ?? 'waiting']
+            : replay.connection === 'connecting' ? 'Подключаемся к серверу…' : 'Восстанавливаем связь с сервером…'}</p>
+          {replay.connection === 'connected' && !replay.state?.prepared && <p>Подготовьте смену в панели симулятора.</p>}
+          {replay.error && <p role="alert">{replay.error}</p>}
+          <p>Голосовые команды недоступны в историческом прогоне.</p>
+          {replay.feed && <section aria-label="Историческая лента заказов">
+            <h2>Заказы ({replay.feed.orders.length})</h2>
+            <time dateTime={replay.feed.sourceTs}>{replay.feed.sourceTs.replace('T', ' ')}</time>
+            {replay.feed.orders.length ? renderOrders(replay.feed.orders, false) : <p>В текущем снимке ленты заказов нет.</p>}
+          </section>}
         </> : ended ? <>
           <h2>Решений за смену</h2>
           <strong className="buddee-metric">{Object.keys(sim.decisionsByOrder).length}</strong>
@@ -90,16 +107,17 @@ export function BuddeeScreen({ history, onBack, onSetup, onSelectOrder }: {
         </>}
       </div>
       <footer className="buddee-footer">
-        {sim.voiceError && <p role="alert">{sim.voiceError}</p>}
-        {sim.voiceStatus === 'preparing' && <p role="status">Подготовка Vosk и Piper…</p>}
-        {sim.voiceStatus === 'ready' && <p role="status">Голос готов</p>}
-        {sim.voiceStatus === 'requesting' && <p role="status">Ожидание разрешения микрофона…</p>}
-        {sim.voiceStatus === 'processing' && <p role="status">Обработка речи…</p>}
+        {!replay && sim.voiceError && <p role="alert">{sim.voiceError}</p>}
+        {!replay && !listening && sim.voiceControl.statusText && <p role="status">{sim.voiceControl.statusText}</p>}
         <button type="button" className="buddee-link" onClick={onBack}>К заказам</button>
-        {listening || (started && !ended) ? (
+        {!replay && (listening || (started && !ended)) ? (
           <button type="button" className="buddee-primary" onClick={() => void sim.toggleMicrophone()}
-            disabled={sim.voiceStatus === 'preparing'}>
-            <Mic size={20} /> {sim.voiceStatus === 'idle' || sim.voiceStatus === 'error' ? 'Подготовить голос' : micLabel}
+            disabled={sim.voiceControl.disabled}>
+            <Mic size={20} /> {sim.voiceControl.label}
+          </button>
+        ) : replay ? (
+          <button type="button" className="buddee-primary" onClick={replay.start} disabled={!canStartReplay(replay)}>
+            {replay.starting ? 'Запускаем смену…' : 'Начать смену'}
           </button>
         ) : ended ? (
           <button type="button" className="buddee-primary" onClick={onBack}>Готово</button>

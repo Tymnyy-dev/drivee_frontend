@@ -1,16 +1,20 @@
-export type WsConnectionStatus = 'disconnected' | 'connecting' | 'restoring' | 'connected' | 'reconnecting' | 'error';
+import { driverProtocol } from './wsConfig';
+
+export type WsConnectionStatus = 'disconnected' | 'connecting' | 'restoring' | 'connected' |
+  'reconnecting' | 'error' | 'auth-error' | 'handshake-error';
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const STABLE_CONNECTION_MS = 30_000;
 const MAX_DELAY_MS = 30_000;
 const MAX_BACKOFF_STEP = 5;
+const audioBufferLimit = 64 * 1024;
 
 export function reconnectDelayMs(step: number, random: number): number {
   const base = 1_000 * 2 ** Math.min(step, MAX_BACKOFF_STEP);
   return Math.min(MAX_DELAY_MS, Math.round(base * (1 + random * 0.1)));
 }
 
-type ConnectionRequest = { url: string; prepareRestore: () => string[] };
+type ConnectionRequest = { url: string; prepareRestore: () => string[]; token?: string; verified: boolean };
 
 export class ShiftSocket {
   private request: ConnectionRequest | null = null;
@@ -25,9 +29,9 @@ export class ShiftSocket {
     private readonly onMessage: (raw: string) => void,
   ) {}
 
-  connect(url: string, prepareRestore: () => string[]): void {
+  connect(url: string, prepareRestore: () => string[], token?: string): void {
     this.cancel();
-    const request = { url, prepareRestore };
+    const request = { url, prepareRestore, token, verified: false };
     this.request = request;
     this.onStatus('connecting');
     this.open(request);
@@ -42,7 +46,18 @@ export class ShiftSocket {
     return this.readyAt !== null && this.ws?.readyState === WebSocket.OPEN;
   }
 
-  send(serialized: string): void {
+  isDriverReady(): boolean {
+    return this.isReady() && this.request?.token !== undefined;
+  }
+
+  sendAudio(frame: string | ArrayBuffer): void {
+    if (!this.ws || !this.isDriverReady()) throw new Error('Аудиоканал недоступен');
+    const bytes = typeof frame === 'string' ? new TextEncoder().encode(frame).byteLength : frame.byteLength;
+    if (this.ws.bufferedAmount + bytes > audioBufferLimit) throw new Error('Очередь WebSocket переполнена');
+    this.send(frame);
+  }
+
+  send(serialized: string | ArrayBuffer): void {
     const { ws, request } = this;
     if (!ws || !request || !this.isReady()) throw new Error('Соединение недоступно');
     try {
@@ -57,7 +72,9 @@ export class ShiftSocket {
     if (this.request !== request || this.ws) return;
     let ws: WebSocket;
     try {
-      ws = new WebSocket(request.url);
+      ws = request.token === undefined
+        ? new WebSocket(request.url)
+        : new WebSocket(request.url, [driverProtocol, `bearer.${request.token}`]);
     } catch {
       this.cancel();
       this.onStatus('error', 'Не удалось открыть WebSocket. Проверьте адрес и настройки браузера.');
@@ -67,12 +84,18 @@ export class ShiftSocket {
     this.ws = ws;
     const connectTimer = setTimeout(() => {
       if (this.connectTimer !== connectTimer) return;
-      this.retry(request, ws, 'Истекло время подключения к Buddee.');
+      lost('Истекло время подключения к Buddee.');
     }, CONNECT_TIMEOUT_MS);
     this.connectTimer = connectTimer;
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.clearConnectTimer();
+      if (request.token !== undefined && ws.protocol !== driverProtocol) {
+        this.cancel();
+        this.onStatus('auth-error', 'Сервер не согласовал подпротокол водителя.');
+        return;
+      }
+      request.verified = true;
 
       let frames: string[];
       try {
@@ -94,10 +117,21 @@ export class ShiftSocket {
       this.readyAt = performance.now();
       this.onStatus('connected');
     };
-    ws.onclose = () => this.retry(request, ws, 'Связь с Buddee потеряна.');
-    ws.onerror = () => this.retry(request, ws, 'Ошибка соединения с Buddee.');
+    const lost = (detail: string) => {
+      if (this.request !== request || this.ws !== ws) return;
+      if (request.token !== undefined && !request.verified) {
+        this.cancel();
+        this.onStatus('handshake-error', 'Подключение не подтверждено. Проверьте токен, адрес страницы и сеть.');
+        return;
+      }
+      this.retry(request, ws, detail);
+    };
+    ws.onclose = () => lost('Связь с Buddee потеряна.');
+    ws.onerror = () => lost('Ошибка соединения с Buddee.');
     ws.onmessage = ({ data }) => {
-      if (this.ws === ws && this.isReady() && typeof data === 'string') this.onMessage(data);
+      if (this.ws !== ws || !this.isReady() || typeof data !== 'string') return;
+      if (request.token && data.includes(request.token)) return;
+      this.onMessage(data);
     };
   }
 
@@ -118,7 +152,7 @@ export class ShiftSocket {
     this.onStatus('reconnecting', detail);
   }
 
-  private sendFrame(ws: WebSocket, serialized: string): void {
+  private sendFrame(ws: WebSocket, serialized: string | ArrayBuffer): void {
     if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) throw new Error('WebSocket закрыт');
     ws.send(serialized);
     if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) throw new Error('WebSocket закрыт');
