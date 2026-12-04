@@ -121,7 +121,12 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
     const error = await replay.answer(order.order_id, decision, price);
     setAnswering(false);
     setAnswerError(error);
-    if (!error && decision === 'decline') closeDetails();
+    if (!error) {
+      // Accepted, bid or hidden: back to the order feed.
+      closeDetails();
+      setView('ai');
+      setShowBuddeeFeed(true);
+    }
     return error;
   }
 
