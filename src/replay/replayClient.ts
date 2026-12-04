@@ -217,7 +217,8 @@ export class ReplayClient {
         if (newRun) this.events = [];
         this.update({
           state: frame, connection: 'connected', sequence: this.events.length,
-          feed: newRun ? null : this.snapshot.feed,
+          // A new run, or a finished one, leaves no feed behind.
+          feed: newRun || frame.status === 'done' || frame.status === 'stopped' ? null : this.snapshot.feed,
         });
         const pending = this.pendingRun;
         if (pending && frame.runId !== null && frame.runId !== pending.previousId &&
@@ -237,7 +238,8 @@ export class ReplayClient {
       this.retryStep = 0;
       this.update({
         sequence: frame.sequence,
-        feed: frame.event.type === 'feed_snapshot' ? toHistoricalFeed(frame.event) : this.snapshot.feed,
+        feed: frame.event.type === 'feed_snapshot' ? toHistoricalFeed(frame.event)
+          : frame.event.type === 'shift_end' ? null : this.snapshot.feed,
       });
     };
   }

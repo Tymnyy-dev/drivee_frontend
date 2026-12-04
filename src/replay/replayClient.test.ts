@@ -228,7 +228,7 @@ describe('shared replay client', () => {
     expect(snapshot).toMatchObject({ state: { status: 'done' }, sequence: 1 });
   });
 
-  it('replaces full snapshots and retains the final feed across reconnect and shift_end', () => {
+  it('replaces full snapshots, keeps the feed across reconnect and clears it at shift_end', () => {
     const orders = Array.from({ length: 6 }, (_, index) => ({
       id: ['9007199254740992', '9007199254740993', '0003', '4', '5', '6'][index],
       offeredPrice: 0, createdAt: sourceTime,
@@ -264,9 +264,11 @@ describe('shared replay client', () => {
     socket().close();
     const restored = reconnect();
     expect(restored.send).toHaveBeenCalledWith('{"type":"watch_replay","runId":"a","after":3}');
-    restored.message({ ...broadcast('a'), status: 'done' });
-    restored.message(event('a', 4, 'shift_end'));
+    restored.message({ ...broadcast('a'), status: 'running' });
     expect(snapshot.feed?.orders).toHaveLength(3);
+    restored.message(event('a', 4, 'shift_end'));
+    expect(snapshot.feed).toBeNull();
+    restored.message({ ...broadcast('a'), status: 'done' });
     expect(snapshot.state?.status).toBe('done');
     restored.message(broadcast('b'));
     expect(snapshot.feed).toBeNull();

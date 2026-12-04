@@ -105,10 +105,12 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
 
   // A profitable order that appears in the feed is spoken and becomes the selected one.
   const { feed } = replay ?? {};
+  const shiftStatus = replay?.state?.status;
   const { decisions: answers, selected: selectedOrder } = options;
   useEffect(() => {
     // While an order is open nothing else is recommended; the next one waits for the feed.
-    if (status !== 'listening' || pending.current || selectedOrder) return;
+    // The feed kept from an earlier run is not a source of recommendations: only a running shift.
+    if (status !== 'listening' || pending.current || selectedOrder || shiftStatus !== 'running') return;
     const order = nextRecommendation(feed ?? null, answers, announced.current);
     if (!order) return;
     const wait = lastRecommendAt.current + recommendationPauseMs - performance.now();
@@ -122,7 +124,7 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
     void announce(recommendationAnnouncement(order), { orderIds: [order.order_id], action: 'recommend' });
     // `announce` only reads refs and stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed, answers, status, recheck, selectedOrder]);
+  }, [feed, answers, status, recheck, selectedOrder, shiftStatus]);
 
   /** Writes a row of the contest log.csv; the phrase is stamped with the current feed time. */
   function record(speaker: 'driver' | 'assistant', text: string, at: number, meta: LogMeta = {}) {
