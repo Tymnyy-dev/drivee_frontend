@@ -6,6 +6,7 @@ import { useSimulator } from '../simulation/SimulatorProvider';
 import { canStartReplay } from '../replay/replayClient';
 import { replayStatusLabels } from '../replay/replayProtocol';
 import type { useServerReplay } from '../replay/useServerReplay';
+import type { ReplayVoice } from '../replayVoice/useReplayVoice';
 import type { LoadedShiftDataset } from '../types/dataset';
 import { BuddeeGuide } from './BuddeeGuide';
 import { ShiftOnboarding } from './ShiftOnboarding';
@@ -71,12 +72,13 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
     .map(order => order.order_id));
 }
 
-export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, hasOrders }: {
+export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, replayVoice = null, hasOrders }: {
   history: ReactNode;
   onBack: () => void;
   onSetup: () => void;
   onOpenFeed: () => void;
   replay: ReturnType<typeof useServerReplay>;
+  replayVoice?: ReplayVoice | null;
   hasOrders: boolean;
 }) {
   const sim = useSimulator();
@@ -87,6 +89,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
   const [voiceScreenOpen, setVoiceScreenOpen] = useState(false);
   const [pendingShift, setPendingShift] = useState<PendingShift | null>(null);
   const [endTarget, setEndTarget] = useState<LoadedShiftDataset | null>(null);
+  const [confirmReplayEnd, setConfirmReplayEnd] = useState(false);
   const startRequest = useRef<PendingShift | null>(null);
   const startIssued = useRef(false);
   const started = sim.shiftPhase === 'active';
@@ -105,6 +108,12 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
   const prepared = replay?.state?.prepared;
   const csvReady = Boolean(sim.dataset && sim.timeline && !sim.isLoading && !sim.isPlaying &&
     !started && !ended && (sim.assistantMode === 'mock' || sim.wsStatus === 'connected'));
+  const replayVoiceText = !replayVoice ? 'Голосовые команды недоступны в историческом прогоне.'
+    : replayVoice.error ? replayVoice.error
+    : replayVoice.status === 'off' ? 'Голос выключен.' : replayVoice.status === 'loading' ? 'Готовим распознавание…'
+    : replayVoice.status === 'recording' ? 'Слушаю запрос…' : replayVoice.status === 'recognizing' ? 'Распознаю…'
+    : replayVoice.status === 'speaking' ? 'Озвучиваю ответ…'
+    : `Скажите «выбери заказ N», затем «прими», «ставь N» или «скрой».${replayVoice.heard ? ' ' + replayVoice.heard : ''}`;
   const startReady = replay ? canStartReplay(replay) : csvReady;
   const sameShift = pendingShift?.source === 'csv'
     ? !replay && pendingShift.dataset === sim.dataset && pendingShift.mode === sim.assistantMode
@@ -223,7 +232,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
         <p role="status">{replay
           ? prepared ? replayStatusLabels[replay.state?.status ?? 'waiting'] : 'Подготовьте смену в панели симулятора.'
           : sim.isLoading ? 'Загружаем смену…' : startReady ? 'Всё готово к запуску' : 'Выберите датасет в панели симулятора.'}</p>
-        {replay ? <p>Голосовые команды недоступны в историческом прогоне.</p>
+        {replay ? <p>{replayVoiceText}</p>
           : <p className="buddee-entry-forecast">Прогноз спроса недоступен</p>}
         {replay?.error && <p role="alert">{replay.error}</p>}
       </div>}
@@ -279,7 +288,10 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
             : replay.connection === 'connecting' ? 'Подключаемся к серверу…' : 'Восстанавливаем связь с сервером…'}</p>
           {replay.connection === 'connected' && !replay.state?.prepared && <p>Подготовьте смену в панели симулятора.</p>}
           {replay.error && <p role="alert">{replay.error}</p>}
-          <p>Голосовые команды недоступны в историческом прогоне.</p>
+          <p>{replayVoiceText}</p>
+          {replay.connection === 'connected' && (replay.state?.status === 'running' || replay.state?.status === 'paused') &&
+            <button type="button" className="buddee-secondary buddee-end-trigger" disabled={replay.starting}
+              onClick={() => setConfirmReplayEnd(true)}>Закрыть смену</button>}
         </> : <>
           <h2>{hasOrders ? 'Заказы доступны' : 'Ожидаю заказы'}</h2>
           {sim.driverZone != null && <p>Текущая зона {sim.driverZone}</p>}
@@ -306,11 +318,19 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, has
             <Mic size={20} /> {sim.voiceControl.label}
           </button>
         ) : replay ? (
-          startButton
+          <>
+            {replayVoice && <button type="button" className="buddee-secondary" onClick={replayVoice.toggle}
+              disabled={replayVoice.blocked !== null && replayVoice.status === 'off'} title={replayVoice.blocked ?? undefined}>
+              <Mic size={20} /> {replayVoice.status === 'off' ? 'Включить голос' : 'Выключить голос'}
+            </button>}
+            {startButton}
+          </>
         ) : (
           <button type="button" className="buddee-primary" onClick={onBack}>Готово</button>
         )}
       </footer>
     </>}
-  </section>{endDialog}</>;
+  </section>{endDialog}
+  {confirmReplayEnd && replay && <ShiftEndDialog onDismiss={() => setConfirmReplayEnd(false)}
+    onConfirm={() => { setConfirmReplayEnd(false); replay.end(); }} />}</>;
 }

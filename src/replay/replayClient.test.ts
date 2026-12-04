@@ -2,6 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canStartReplay, initialReplaySnapshot, ReplayClient } from './replayClient';
 import { decodeReplayFrame, defaultWatchUrl, watchProtocol } from './replayProtocol';
 import { getReplayMode } from './useServerReplay';
+import { sendReplayCommand, type ReplayCommandResult } from './replayCommand';
+import { setReplayToken } from './replayToken';
+
+vi.mock('./replayCommand', async importOriginal => ({
+  ...await importOriginal<typeof import('./replayCommand')>(), sendReplayCommand: vi.fn(),
+}));
+const commandMock = vi.mocked(sendReplayCommand);
+const validToken = 'a'.repeat(32);
 
 class MockSocket {
   static OPEN = 1;
@@ -55,14 +63,13 @@ function event(runId: string, sequence: number, type = 'shift_start', data: obje
 describe('shared replay client', () => {
   let client: ReplayClient;
   let snapshot = initialReplaySnapshot;
-  let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
   const socket = () => MockSocket.instances.at(-1)!;
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', MockSocket);
-    fetchMock = vi.fn<typeof fetch>();
-    vi.stubGlobal('fetch', fetchMock);
+    commandMock.mockReset();
+    setReplayToken(validToken);
     MockSocket.instances = [];
     snapshot = initialReplaySnapshot;
     client = new ReplayClient(defaultWatchUrl, next => { snapshot = next; });
@@ -89,7 +96,7 @@ describe('shared replay client', () => {
     await client.start();
     socket().message(broadcast(null, false));
     await client.start();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(commandMock).not.toHaveBeenCalled();
     socket().message(broadcast(null));
     expect(snapshot.state?.prepared).toEqual(prepared);
     expect(canStartReplay(snapshot)).toBe(true);
@@ -101,55 +108,94 @@ describe('shared replay client', () => {
     expect(snapshot.connection).toBe('reconnecting');
   });
 
-  it('sends one POST and preserves events that precede the HTTP 202 response', async () => {
+  it('sends one replay_shift_start and preserves events that precede the reply', async () => {
     socket().open();
     socket().message(broadcast(null));
-    let respond!: (response: Response) => void;
-    fetchMock.mockImplementation(() => new Promise(resolve => { respond = resolve; }));
+    let respond!: (result: ReplayCommandResult) => void;
+    commandMock.mockImplementation(() => new Promise(resolve => { respond = resolve; }));
     const start = client.start();
     await client.start();
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/replay', expect.objectContaining({
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit', body: '{"selectionId":"selection"}',
-    }));
+    expect(commandMock).toHaveBeenCalledExactlyOnceWith(defaultWatchUrl, validToken, 'replay_shift_start', '10',
+      { selection_id: 'selection' }, expect.any(AbortSignal));
     socket().message(broadcast('watcher-id'));
     socket().message(event('watcher-id', 1));
-    respond(new Response('{"id":"different-http-id"}', { status: 202 }));
+    respond({ ok: true });
     await start;
     expect(snapshot).toMatchObject({ state: { runId: 'watcher-id' }, sequence: 1, starting: false, error: null });
     expect(canStartReplay(snapshot)).toBe(false);
   });
 
-  it('waits for the watcher after 202, including when the socket closes during POST', async () => {
+  it('waits for the watcher after ok, including when the socket closes during the command', async () => {
     socket().open();
     socket().message(broadcast(null));
-    let respond!: (response: Response) => void;
-    fetchMock.mockImplementation(() => new Promise(resolve => { respond = resolve; }));
+    let respond!: (result: ReplayCommandResult) => void;
+    commandMock.mockImplementation(() => new Promise(resolve => { respond = resolve; }));
     const start = client.start();
     socket().close();
-    respond(new Response(null, { status: 202 }));
+    respond({ ok: true });
     await start;
     expect(snapshot.starting).toBe(true);
     const restored = reconnect();
     restored.message(broadcast('run'));
     expect(snapshot).toMatchObject({ connection: 'connected', starting: false, state: { runId: 'run' } });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(commandMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each([409, 'network'] as const)('refreshes server state after %s and never retries the POST', async failure => {
+  it('does not send a command without a service token', async () => {
+    setReplayToken('');
     socket().open();
     socket().message(broadcast(null));
-    if (failure === 'network') fetchMock.mockRejectedValue(new TypeError('Network error'));
-    else fetchMock.mockResolvedValue(new Response(null, { status: failure }));
     await client.start();
-    expect(snapshot.error).toContain(failure === 409 ? 'Выбор смены изменился' : 'Не удалось подтвердить запуск');
+    expect(commandMock).not.toHaveBeenCalled();
+    expect(snapshot).toMatchObject({ starting: false, error: expect.stringContaining('токен') });
+  });
+
+  it.each(['busy', 'unavailable'] as const)('refreshes server state after %s and never retries the command', async reason => {
+    socket().open();
+    socket().message(broadcast(null));
+    commandMock.mockResolvedValue({ ok: false, reason });
+    await client.start();
+    expect(snapshot.error).toContain(reason === 'busy' ? 'Выбор смены изменился' : 'Запуск не подтверждён');
     expect(canStartReplay(snapshot)).toBe(false);
     await client.start();
     const restored = reconnect();
     expect(canStartReplay(snapshot)).toBe(false);
     restored.message(broadcast(null, false));
     expect(snapshot.state?.prepared).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(commandMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a running shift with replay_shift_end for the running driver', async () => {
+    socket().open();
+    socket().message(broadcast('run'));
+    commandMock.mockResolvedValue({ ok: true });
+    await client.end();
+    expect(commandMock).toHaveBeenCalledExactlyOnceWith(defaultWatchUrl, validToken, 'replay_shift_end', '10', {});
+    expect(snapshot).toMatchObject({ starting: false, error: null });
+  });
+
+  it('answers a feed order for the running driver and maps refusals', async () => {
+    socket().open();
+    socket().message(broadcast('run'));
+    commandMock.mockResolvedValueOnce({ ok: true });
+    expect(await client.answer('order-1', 'accept', 450)).toBeNull();
+    expect(commandMock).toHaveBeenLastCalledWith(defaultWatchUrl, validToken, 'buddee_accept', '10',
+      { order_id: 'order-1', price: 450 });
+    commandMock.mockResolvedValueOnce({ ok: true });
+    await client.answer('order-1', 'decline');
+    expect(commandMock).toHaveBeenLastCalledWith(defaultWatchUrl, validToken, 'buddee_hide', '10', { order_id: 'order-1' });
+    commandMock.mockResolvedValueOnce({ ok: false, reason: 'rejected', status: 'already_decided' });
+    expect(await client.answer('order-1', 'decline')).toContain('уже есть ответ');
+  });
+
+  it('does not answer when the shift is not running or there is no token', async () => {
+    socket().open();
+    socket().message(broadcast(null));
+    expect(await client.answer('order-1', 'accept')).toContain('Смена не идёт');
+    socket().message(broadcast('run'));
+    setReplayToken('');
+    expect(await client.answer('order-1', 'accept')).toContain('токен');
+    expect(commandMock).not.toHaveBeenCalled();
   });
 
   it('resumes the last contiguous sequence, ignores duplicates and discards retired socket callbacks', () => {

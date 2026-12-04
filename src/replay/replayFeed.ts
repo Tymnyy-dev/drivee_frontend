@@ -5,6 +5,8 @@ export interface HistoricalOrder extends Omit<OrderSnapshot, 'order_id' | 'from_
   order_id: string;
   from_zone: string | number | null;
   to_zone: string | number | null;
+  /** Backend profitability score, 0..100; null when the backend has no estimate. */
+  profitability?: number | null;
 }
 
 export type FeedOrder = OrderSnapshot | HistoricalOrder;
@@ -24,6 +26,26 @@ function recordedZone(value: unknown): string | number | null {
   return typeof value === 'string' && value.trim() ? value : recordedNumber(value);
 }
 
+export const recommendedScore = 76;
+
+function profitabilityScore(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('score' in value)) return null;
+  const { score } = value;
+  return typeof score === 'number' && Number.isFinite(score) ? Math.min(100, Math.max(0, Math.round(score))) : null;
+}
+
+export function profitabilityLabel(score: number | null | undefined): string {
+  if (score == null) return 'Подробнее';
+  return score >= recommendedScore ? 'Выгодно' : score > 50 ? 'Подходит' : 'Не выгодно';
+}
+
+/** Feed cards in the order they are shown and numbered: profitable ones first, then the rest. */
+export function orderedHistoricalFeed(feed: HistoricalFeed | null, decisions: Record<string, { decision: string }> = {}): { recommended: HistoricalOrder[]; others: HistoricalOrder[] } {
+  const orders = (feed?.orders ?? []).filter(order => decisions[order.order_id]?.decision !== 'decline');
+  const profitable = (order: HistoricalOrder) => (order.profitability ?? -1) >= recommendedScore;
+  return { recommended: orders.filter(profitable), others: orders.filter(order => !profitable(order)) };
+}
+
 export function toHistoricalFeed(event: Extract<ReplayEvent['event'], { type: 'feed_snapshot' }>): HistoricalFeed {
   return {
     sourceTs: event.source_ts,
@@ -38,6 +60,7 @@ export function toHistoricalFeed(event: Extract<ReplayEvent['event'], { type: 'f
       trip_duration_s: recordedNumber(card.trip_duration_s),
       passenger_price: recordedNumber(card.passenger_price),
       recommended_price: recordedNumber(card.recommended_price),
+      profitability: profitabilityScore(card.profitability),
       created_ts: typeof card.created_ts === 'string' && card.created_ts.trim() ? card.created_ts : null,
     })),
   };

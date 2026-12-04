@@ -11,7 +11,9 @@ import { BuddeeScreen, getRecommendedIds } from './BuddeeScreen';
 import { BuddeeOrdersScreen } from './BuddeeOrdersScreen';
 import { BuddeeOrderDetails, BuddeeOrderOutcome, type BuddeeOrderResult } from './BuddeeOrderDetails';
 import { useServerReplay } from '../replay/useServerReplay';
-import type { FeedOrder } from '../replay/replayFeed';
+import { useReplayVoice } from '../replayVoice/useReplayVoice';
+import type { FeedOrder, HistoricalOrder } from '../replay/replayFeed';
+import { readDecisions } from '../replay/replayProtocol';
 import type { LoadedShiftDataset } from '../types/dataset';
 
 type SelectedOrder =
@@ -30,6 +32,9 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
 }) {
   const sim = useSimulator();
   const replay = useServerReplay(serverReplay);
+  const [answering, setAnswering] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  const decisions = readDecisions(replay?.state?.decisions);
   const [view, setView] = useState<DriverView>('orders');
   const [showBuddeeFeed, setShowBuddeeFeed] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>('transcript');
@@ -54,6 +59,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
     ? liveOrder : undefined;
   const historicalOrder = serverReplay && selection?.source === 'replay' && selection.runId === runId
     ? replay?.feed?.orders.find(order => order.order_id === selection.orderId) : undefined;
+  const replayVoice = useReplayVoice({ replay, selected: historicalOrder, decisions, onSelectOrder: selectOrder, onAnswer: answerOrder });
   if (csvSelection?.fromBuddee && (!liveOrder || expired || (matchingNotification && !notification))) {
     setSelection(null);
     setOutcome({ status: 'unavailable', dataset: sim.dataset, mode: sim.assistantMode });
@@ -93,7 +99,18 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
 
   function closeDetails() {
     actionableSelection.current = null;
+    setAnswerError(null);
     setSelection(null);
+  }
+
+  async function answerOrder(order: HistoricalOrder, decision: 'accept' | 'decline', price?: number): Promise<string | null> {
+    if (!replay) return 'Нет связи с сервером.';
+    setAnswering(true);
+    setAnswerError(null);
+    const error = await replay.answer(order.order_id, decision, price);
+    setAnswering(false);
+    setAnswerError(error);
+    return error;
   }
 
   function sendOrderAction(text: string) {
@@ -181,7 +198,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
         ) : <p className="driver-message">Смена не загружена</p>)}
         {view === 'ai' && (showBuddeeFeed ? (
           <BuddeeOrdersScreen orders={buddeeOrders}
-            recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} serverReplay={serverReplay} preserveOrder={sim.contest}
+            recommendedIds={recommendedIds} historicalFeed={replay?.feed ?? null} decisions={decisions} serverReplay={serverReplay} preserveOrder={sim.contest}
             hasFeedSnapshot={sim.hasFeedSnapshot} onShift={sim.shiftPhase === 'active'} driverZone={sim.driverZone}
             onOrders={() => selectView('orders')}
             demo={sim.assistantMode === 'mock'} onSelectOrder={selectOrder} onBack={() => {
@@ -189,7 +206,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
               setShowBuddeeFeed(false);
             }} />
         ) : (
-          <BuddeeScreen replay={replay} hasOrders={buddeeOrders.length > 0} onBack={() => selectView('orders')} onSetup={onTogglePanel}
+          <BuddeeScreen replay={replay} replayVoice={serverReplay ? replayVoice : null} hasOrders={buddeeOrders.length > 0} onBack={() => selectView('orders')} onSetup={onTogglePanel}
             onOpenFeed={() => {
               sim.leaveVoiceScreen();
               closeDetails();
@@ -202,10 +219,11 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
             isListening={sim.isListening} interimSpeech={sim.interimSpeech}
             voiceError={sim.voiceError} passengerInCar={sim.passengerInCar}
             soundEnabled={sim.soundEnabled} voiceControl={serverReplay ? {
-              label: 'Микрофон недоступен', statusText: 'Голосовые команды недоступны в историческом прогоне.',
-              disabled: true, canPrepare: false,
+              label: replayVoice.status === 'off' ? 'Включить голос' : 'Выключить голос',
+              statusText: replayVoice.error || replayVoice.blocked || (replayVoice.status === 'off' ? 'Голос выключен.' : 'Голос включён.'),
+              disabled: replayVoice.blocked !== null && replayVoice.status === 'off', canPrepare: false,
             } : sim.voiceControl}
-            onPrepareVoice={() => void sim.prepareVoice()} onToggleMic={() => void sim.toggleMicrophone()}
+            onPrepareVoice={() => void sim.prepareVoice()} onToggleMic={() => serverReplay ? replayVoice.toggle() : void sim.toggleMicrophone()}
             onSendText={sim.sendDriverText} onTogglePassenger={sim.togglePassenger}
             onToggleSound={() => sim.setSoundEnabled((enabled) => !enabled)}
             mobileHidden={false} />} />
@@ -222,7 +240,11 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
       {!notification && currentOutcome && <BuddeeOrderOutcome result={currentOutcome.status} onShift={sim.shiftPhase === 'active'}
         closeLabel={currentOutcome.fromNotification ? 'Вернуться' : undefined}
         onClose={() => setOutcome(null)} />}
-      {historicalOrder && <OrderDetailModal order={historicalOrder} onClose={closeDetails} />}
+      {historicalOrder && <OrderDetailModal order={historicalOrder} onClose={closeDetails} replayActions={{
+        decision: decisions[historicalOrder.order_id], pending: answering, error: answerError,
+        onAccept: price => void answerOrder(historicalOrder, 'accept', price),
+        onHide: () => { void answerOrder(historicalOrder, 'decline').then(error => { if (!error) closeDetails(); }); },
+      }} />}
       {!notification && selectedOrder && !selectedRecommendation && <OrderDetailModal order={selectedOrder}
         onClose={closeDetails} actions={{
           accept: () => sendOrderAction('бери'),

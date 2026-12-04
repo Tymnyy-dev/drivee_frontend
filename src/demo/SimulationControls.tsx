@@ -5,6 +5,7 @@ import type { PlaybackSpeed } from '../types/simulator';
 import type { WsConnectionStatus } from '../assistant/wsAssistantBridge';
 import { DEFAULT_WS_URL } from '../assistant/wsConfig';
 import type { RecognitionMode } from '../voice/hybridVoice';
+import { setReplayToken, useReplayToken } from '../replay/replayToken';
 import { VoiceDiagnostics } from '../components/VoiceDiagnostics';
 
 const speeds: PlaybackSpeed[] = [1, 2, 5, 10];
@@ -21,6 +22,7 @@ const socketLabels: Record<WsConnectionStatus, string> = {
 
 export function SimulationControls({ serverReplay }: { serverReplay: boolean }) {
   const sim = useSimulator();
+  const replayToken = useReplayToken();
   const { dataset, timeline } = sim;
   const socketRequested = ['connecting', 'restoring', 'connected', 'reconnecting'].includes(sim.wsStatus);
   const otherMode = new URL(window.location.href);
@@ -35,6 +37,15 @@ export function SimulationControls({ serverReplay }: { serverReplay: boolean }) 
         {!serverReplay && sim.contest && !sim.isPlaying && <a href="?replay=csv">Открыть обычный CSV-режим</a>}
         <a href={otherMode.href}>{serverReplay ? 'Открыть CSV-демо' : 'Открыть серверный прогон'}</a>
       </section>
+      {serverReplay && <section>
+        <h2>Доступ к смене</h2>
+        <label className="demo-field">
+          Сервисный токен (только в памяти страницы)
+          <input type="password" autoComplete="off" spellCheck={false} value={replayToken}
+            onChange={({ currentTarget }) => setReplayToken(currentTarget.value)} />
+        </label>
+        <p>Нужен для команд «Начать смену» и «Закрыть смену».</p>
+      </section>}
       {!serverReplay && <>
       <section>
         <h2>Смена</h2>

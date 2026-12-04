@@ -1,0 +1,11 @@
+services:
+  frontend:
+    restart: unless-stopped
+    build:
+      context: .
+    image: "drivee-frontend:${DRIVEE_FRONTEND_TAG:-latest}"
+    ports:
+      - "${DRIVEE_FRONTEND_BIND:-127.0.0.1}:${DRIVEE_FRONTEND_PORT:-3002}:80"
+    volumes:
+      - "${DRIVEE_MODELS_DIR:-./models}/voice-models:/usr/share/nginx/html/voice-models:ro"
+      - "${DRIVEE_MODELS_DIR:-./models}/piper-assets:/usr/share/nginx/html/piper/assets:ro"

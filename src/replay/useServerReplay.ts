@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { initialReplaySnapshot, ReplayClient } from './replayClient';
-import { defaultWatchUrl } from './replayProtocol';
+import { replayWsUrl } from './replayProtocol';
 
 export function getReplayMode(search: string): 'server' | 'csv' {
   return new URLSearchParams(search).get('replay') === 'csv' ? 'csv' : 'server';
@@ -12,7 +12,7 @@ export function useServerReplay(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
-    const url = import.meta.env.VITE_BUDDEE_REPLAY_WS_URL?.trim() || defaultWatchUrl;
+    const url = replayWsUrl();
     const client = new ReplayClient(url, setSnapshot);
     clientRef.current = client;
     client.connect();
@@ -22,5 +22,7 @@ export function useServerReplay(enabled: boolean) {
     };
   }, [enabled]);
 
-  return enabled ? { ...snapshot, start: () => void clientRef.current?.start() } : null;
+  return enabled ? { ...snapshot, start: () => void clientRef.current?.start(), end: () => void clientRef.current?.end(),
+    answer: (orderId: string, decision: 'accept' | 'decline', price?: number) =>
+      clientRef.current?.answer(orderId, decision, price) ?? Promise.resolve('Нет связи с сервером.') } : null;
 }

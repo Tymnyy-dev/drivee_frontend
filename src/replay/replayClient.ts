@@ -1,6 +1,28 @@
 import { reconnectDelayMs } from '../assistant/shiftSocket';
 import { decodeReplayFrame, watchProtocol, type BroadcastState, type ReplayEvent } from './replayProtocol';
 import { toHistoricalFeed, type HistoricalFeed } from './replayFeed';
+import { sendReplayCommand, type ReplayCommandResult } from './replayCommand';
+import { getReplayToken, isReplayTokenValid } from './replayToken';
+
+const tokenMissing = 'Укажите сервисный токен в панели симуляции.';
+
+const offerStatuses: Record<string, string> = {
+  invalid_order: 'Заказ не найден в ленте.',
+  shift_inactive: 'Смена не идёт.',
+  order_unavailable: 'Заказ уже пропал из ленты.',
+  already_decided: 'На этот заказ уже есть ответ.',
+};
+
+export function commandFailure(result: Extract<ReplayCommandResult, { ok: false }>): string {
+  switch (result.reason) {
+    case 'rejected': return offerStatuses[result.status] ?? 'Сервер отклонил ответ на заказ.';
+    case 'unauthorized': return 'Токен отклонён или адрес страницы не разрешён сервером.';
+    case 'not_selected': return 'В симуляторе выбран другой водитель.';
+    case 'busy':
+    case 'no_selection': return 'Выбор смены изменился или прогон уже запущен.';
+    default: return 'Запуск не подтверждён. Проверяем состояние сервера.';
+  }
+}
 
 const stateTimeoutMs = 10_000;
 const startTimeoutMs = 20_000;
@@ -67,6 +89,12 @@ export class ReplayClient {
       previousId: state.runId, driverId: selection.driverId, shiftId: selection.shiftId, observed: false,
     };
     this.pendingRun = pendingRun;
+    const token = getReplayToken();
+    if (!isReplayTokenValid(token)) {
+      this.pendingRun = undefined;
+      this.update({ error: tokenMissing });
+      return;
+    }
     const request = new AbortController();
     this.request = request;
     this.update({ starting: true, error: null });
@@ -74,22 +102,19 @@ export class ReplayClient {
     let failure: string | null = null;
     let conflict = false;
     try {
-      const response = await fetch('/api/replay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selectionId: selection.id }),
-        credentials: 'omit',
-        redirect: 'error',
-        signal: request.signal,
-      });
-      if (response.status === 409) {
-        conflict = true;
-        failure = 'Выбор смены изменился или прогон уже запущен.';
-      } else if (response.status !== 202) {
-        failure = 'Запуск не подтверждён. Проверяем состояние сервера.';
+      const result = await sendReplayCommand(this.url, token, 'replay_shift_start', selection.driverId,
+        { selection_id: selection.id }, request.signal);
+      if (!result.ok) {
+        conflict = result.reason === 'busy' || result.reason === 'no_selection';
+        failure = commandFailure(result);
+        if (result.reason === 'unauthorized' || result.reason === 'not_selected') {
+          this.request = undefined;
+          this.pendingRun = undefined;
+          clearTimeout(timeout);
+          this.update({ starting: false, error: failure });
+          return;
+        }
       }
-    } catch {
-      failure = 'Не удалось подтвердить запуск. Проверяем состояние сервера.';
     } finally {
       clearTimeout(timeout);
     }
@@ -106,6 +131,33 @@ export class ReplayClient {
         this.refreshAfterStart('Сервер принял запрос, но прогон пока не появился.');
       }, stateTimeoutMs);
     }
+  }
+
+  async end(): Promise<void> {
+    const { state } = this.snapshot;
+    const driverId = state?.driverId ?? state?.prepared?.driverId;
+    if (!driverId || this.snapshot.starting || (state?.status !== 'running' && state?.status !== 'paused')) return;
+    const token = getReplayToken();
+    if (!isReplayTokenValid(token)) {
+      this.update({ error: tokenMissing });
+      return;
+    }
+    this.update({ starting: true, error: null });
+    const result = await sendReplayCommand(this.url, token, 'replay_shift_end', driverId, {});
+    // The watcher stays authoritative: the new status arrives as broadcast_state.
+    this.update({ starting: false, error: result.ok ? null : commandFailure(result) });
+  }
+
+  /** Accepts (optionally with a bid) or hides a feed order; resolves to an error text or null. */
+  async answer(orderId: string, decision: 'accept' | 'decline', price?: number): Promise<string | null> {
+    const { state } = this.snapshot;
+    const driverId = state?.driverId ?? state?.prepared?.driverId;
+    if (!driverId || (state?.status !== 'running' && state?.status !== 'paused')) return offerStatuses.shift_inactive;
+    const token = getReplayToken();
+    if (!isReplayTokenValid(token)) return tokenMissing;
+    const result = await sendReplayCommand(this.url, token, decision === 'accept' ? 'buddee_accept' : 'buddee_hide',
+      driverId, { order_id: orderId, ...(price !== undefined ? { price } : {}) });
+    return result.ok ? null : commandFailure(result);
   }
 
   private update(patch: Partial<ReplaySnapshot>): void {

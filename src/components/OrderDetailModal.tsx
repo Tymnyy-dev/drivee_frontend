@@ -1,7 +1,9 @@
 import { Minus, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { formatDistanceMeters, formatDurationSeconds } from '../core/time';
 import type { OrderSnapshot } from '../types/ws';
 import type { HistoricalOrder } from '../replay/replayFeed';
+import type { OfferDecision } from '../replay/replayProtocol';
 
 type OrderActions = {
   accept: (price: number | null) => void;
@@ -9,15 +11,29 @@ type OrderActions = {
   skip: () => void;
 };
 
+/** Answers to a historical order: accept (optionally with a bid) or hide. */
+export interface ReplayOrderActions {
+  decision?: OfferDecision;
+  pending: boolean;
+  error: string | null;
+  onAccept: (price?: number) => void;
+  onHide: () => void;
+}
+
 type OrderDetailModalProps = {
   onClose: () => void;
-} & ({ order: OrderSnapshot; actions: OrderActions } | { order: HistoricalOrder; actions?: never });
+} & ({ order: OrderSnapshot; actions: OrderActions; replayActions?: never }
+  | { order: HistoricalOrder; actions?: never; replayActions?: ReplayOrderActions });
 
 export function OrderDetailModal({
   order,
   actions,
+  replayActions,
   onClose,
 }: OrderDetailModalProps) {
+  const [bidText, setBidText] = useState('');
+  const bid = /^\d+$/.test(bidText.trim()) ? Number(bidText) : null;
+  const validBid = bid !== null && bid > 0 && bid <= 2147483647;
   const basePrice = order.passenger_price ?? order.recommended_price;
   const higherBid = basePrice == null ? null : basePrice + 50;
 
@@ -114,6 +130,27 @@ export function OrderDetailModal({
                 Пропустить
               </button>
             </div>
+          </> : replayActions ? <>
+            {replayActions.decision ? <p role="status">{replayActions.decision.decision === 'accept'
+              ? replayActions.decision.price != null ? `Ставка ${replayActions.decision.price} ₽ отправлена.` : 'Заказ принят.'
+              : 'Заказ скрыт.'}</p> : <>
+              <button type="button" className="btn btn-primary zakaz-btn-big" disabled={replayActions.pending}
+                onClick={() => replayActions.onAccept()}>
+                {order.passenger_price == null ? 'Принять заказ' : `Принять за ${order.passenger_price} ₽`}
+              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <input className="btn" inputMode="numeric" aria-label="Своя цена, ₽" placeholder="Своя цена, ₽"
+                  value={bidText} onChange={({ currentTarget }) => setBidText(currentTarget.value)} />
+                <button type="button" className="btn" disabled={replayActions.pending || !validBid}
+                  onClick={() => validBid && replayActions.onAccept(bid)}>
+                  {validBid ? `Поставить ${bid} ₽` : 'Поставить цену'}
+                </button>
+              </div>
+              <button type="button" className="btn" disabled={replayActions.pending} onClick={replayActions.onHide}>
+                Скрыть заказ
+              </button>
+            </>}
+            {replayActions.error && <p role="alert">{replayActions.error}</p>}
           </> : <p>Исторический заказ доступен только для просмотра.</p>}
 
           <button type="button" className="btn btn-secondary-dark zakaz-btn-big" onClick={onClose}>

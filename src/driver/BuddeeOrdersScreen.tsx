@@ -1,17 +1,23 @@
 import { Minus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { formatDistanceMeters } from '../core/time';
-import type { FeedOrder, HistoricalFeed } from '../replay/replayFeed';
+import { orderedHistoricalFeed, profitabilityLabel, type FeedOrder, type HistoricalFeed } from '../replay/replayFeed';
 import type { OrderSnapshot } from '../types/ws';
+import type { OfferDecision } from '../replay/replayProtocol';
 import { BuddeeDirectionScreen } from './BuddeeDirectionScreen';
 
+function answeredLabel(answer?: OfferDecision) {
+  return answer?.decision === 'accept' ? answer.price != null ? `Ставка ${answer.price} ₽` : 'Принят' : undefined;
+}
+
 export function BuddeeOrdersScreen({
-  orders, recommendedIds, historicalFeed, serverReplay, hasFeedSnapshot, onShift, demo, driverZone = null, preserveOrder = false,
+  orders, recommendedIds, historicalFeed, decisions = {}, serverReplay, hasFeedSnapshot, onShift, demo, driverZone = null, preserveOrder = false,
   onBack, onOrders, onSelectOrder,
 }: {
   orders: readonly OrderSnapshot[];
   recommendedIds: ReadonlySet<number>;
   historicalFeed: HistoricalFeed | null;
+  decisions?: Record<string, OfferDecision>;
   serverReplay: boolean;
   hasFeedSnapshot: boolean;
   onShift: boolean;
@@ -26,8 +32,10 @@ export function BuddeeOrdersScreen({
   const [showDirection, setShowDirection] = useState(false);
   const canShowDirection = !serverReplay && onShift;
   if (showDirection && !canShowDirection) setShowDirection(false);
-  const recommended = serverReplay || preserveOrder ? [] : orders.filter(order => recommendedIds.has(order.order_id));
-  const others: readonly FeedOrder[] = serverReplay ? historicalFeed?.orders ?? []
+  const historical = orderedHistoricalFeed(serverReplay ? historicalFeed : null, decisions);
+  const recommended: readonly FeedOrder[] = serverReplay ? historical.recommended
+    : preserveOrder ? [] : orders.filter(order => recommendedIds.has(order.order_id));
+  const others: readonly FeedOrder[] = serverReplay ? historical.others
     : preserveOrder ? orders : orders.filter(order => !recommendedIds.has(order.order_id));
   const hasSnapshot = serverReplay ? historicalFeed !== null : hasFeedSnapshot;
   const empty = hasSnapshot && !recommended.length && !others.length;
@@ -51,7 +59,8 @@ export function BuddeeOrdersScreen({
       </span>
       <strong>{price == null ? '—' : `${price} ₽`}</strong>
       <small>Подача {formatDistanceMeters(order.pickup_m)}</small>
-      <small className="buddee-order-hint">{highlighted ? demo ? 'Демо-рекомендация' : 'Рекомендация' : 'Подробнее'}</small>
+      <small className="buddee-order-hint">{serverReplay ? answeredLabel(decisions[String(order.order_id)]) ?? profitabilityLabel('profitability' in order ? order.profitability : null)
+        : highlighted ? demo ? 'Демо-рекомендация' : 'Рекомендация' : 'Подробнее'}</small>
     </button>;
   });
 
@@ -79,8 +88,8 @@ export function BuddeeOrdersScreen({
         {recommended.length > 0 && <section aria-label="Рекомендуемые заказы" className="buddee-orders-recommended">
           <h2>Рекомендую</h2>{renderOrders(recommended, true)}
         </section>}
-        {others.length > 0 && <section aria-label={serverReplay ? 'Историческая лента заказов' : preserveOrder ? 'Заказы в снимке' : 'Другие заказы'}>
-          {!preserveOrder && <h2>{serverReplay ? `Исторические заказы (${others.length})` : 'Другие заказы'}</h2>}
+        {others.length > 0 && <section aria-label={serverReplay ? 'Другие заказы' : preserveOrder ? 'Заказы в снимке' : 'Другие заказы'}>
+          {!preserveOrder && <h2>Другие заказы</h2>}
           {renderOrders(others, false, recommended.length)}
         </section>}
       </>}

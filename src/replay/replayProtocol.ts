@@ -1,6 +1,10 @@
 export const watchProtocol = 'buddee.replay.watch.v1';
 export const defaultWatchUrl = 'wss://tymnyy.tw1.ru/ws/shift';
 
+export function replayWsUrl(): string {
+  return import.meta.env.VITE_BUDDEE_REPLAY_WS_URL?.trim() || defaultWatchUrl;
+}
+
 export const replayStatusLabels = {
   waiting: 'Ожидание запуска',
   running: 'Смена воспроизводится',
@@ -24,6 +28,23 @@ export interface BroadcastState {
   driverId?: string;
   shiftId?: string;
   prepared: PreparedReplay | null;
+  /** The driver's answers to feed orders in the current run: order id → answer. */
+  decisions?: unknown;
+}
+
+export interface OfferDecision {
+  decision: 'accept' | 'decline';
+  price?: number;
+}
+
+export function readDecisions(value: unknown): Record<string, OfferDecision> {
+  const result: Record<string, OfferDecision> = {};
+  if (!object(value)) return result;
+  for (const [orderId, entry] of Object.entries(value)) {
+    if (!object(entry) || (entry.decision !== 'accept' && entry.decision !== 'decline')) continue;
+    result[orderId] = { decision: entry.decision, ...(nullableNumber(entry.price) && typeof entry.price === 'number' ? { price: entry.price } : {}) };
+  }
+  return result;
 }
 
 type JsonObject = Record<string, unknown>;
