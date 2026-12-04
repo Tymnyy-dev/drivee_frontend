@@ -2,7 +2,11 @@ import { driverProtocol } from '../assistant/wsConfig';
 import { replayAccountId } from '../replay/replayCommand';
 
 /** What the backend heard and what the assistant answered. */
-export interface VoiceReply { transcript: string; text: string; speak: boolean }
+export interface VoiceReply {
+  transcript: string; text: string; speak: boolean;
+  /** performance.now() when the driver's recording ended (set by the voice session). */
+  endedAt?: number;
+}
 
 const maxFrames = 64;
 const maxFrameBytes = 16 * 1024;

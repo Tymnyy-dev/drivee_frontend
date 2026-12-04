@@ -18,7 +18,10 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-export function serializeLogCsv(entries: LogEntry[]): string {
+/** Server replay order IDs are strings, so the CSV accepts both. */
+export type CsvLogEntry = Omit<LogEntry, 'order_id'> & { order_id: number | string | null };
+
+export function serializeLogCsv(entries: CsvLogEntry[]): string {
   const lines: string[] = [LOG_CSV_HEADERS.join(',')];
   for (const row of entries) {
     const cells = [
@@ -68,11 +71,11 @@ export function contestSpeechRows(
   return (ids.length ? ids : [null]).map(order_id => ({ ...phrase, action, order_id, ts, real_ts }));
 }
 
-export function logCsvBlob(entries: LogEntry[], excel = false): Blob {
+export function logCsvBlob(entries: CsvLogEntry[], excel = false): Blob {
   return new Blob([excel ? '\uFEFF' : '', serializeLogCsv(entries)], { type: 'text/csv;charset=utf-8' });
 }
 
-export function downloadLogCsv(entries: LogEntry[], shiftId?: number, filename?: string, excel = false): void {
+export function downloadLogCsv(entries: CsvLogEntry[], shiftId?: number, filename?: string, excel = false): void {
   const blob = logCsvBlob(entries, excel);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

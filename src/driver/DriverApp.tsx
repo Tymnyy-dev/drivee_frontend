@@ -9,10 +9,11 @@ import { useSimulator } from '../simulation/SimulatorProvider';
 import { OrdersScreen } from './OrdersScreen';
 import { BuddeeScreen, getRecommendedIds } from './BuddeeScreen';
 import { BuddeeOrdersScreen } from './BuddeeOrdersScreen';
+import { BuddeeReplayOrderScreen } from './BuddeeReplayOrderScreen';
 import { BuddeeOrderDetails, BuddeeOrderOutcome, type BuddeeOrderResult } from './BuddeeOrderDetails';
 import { useServerReplay } from '../replay/useServerReplay';
 import { useReplayVoice } from '../replayVoice/useReplayVoice';
-import type { FeedOrder, HistoricalOrder } from '../replay/replayFeed';
+import { numberedHistoricalFeed, orderNumber, type FeedOrder, type HistoricalOrder } from '../replay/replayFeed';
 import { readDecisions } from '../replay/replayProtocol';
 import type { LoadedShiftDataset } from '../types/dataset';
 
@@ -40,6 +41,16 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
   const [rightTab, setRightTab] = useState<RightTab>('transcript');
   const [selection, setSelection] = useState<SelectedOrder | null>(null);
   const [outcome, setOutcome] = useState<OrderOutcome | null>(null);
+  // The shift of the server replay has just started: go straight to the order feed.
+  const replayStatus = serverReplay ? replay?.state?.status : undefined;
+  const [seenStatus, setSeenStatus] = useState(replayStatus);
+  if (seenStatus !== replayStatus) {
+    setSeenStatus(replayStatus);
+    if (replayStatus === 'running' && seenStatus !== 'paused') {
+      setView('ai');
+      setShowBuddeeFeed(true);
+    }
+  }
   useLayoutEffect(() => {
     setSelection(null);
     setOutcome(null);
@@ -110,6 +121,7 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
     const error = await replay.answer(order.order_id, decision, price);
     setAnswering(false);
     setAnswerError(error);
+    if (!error && decision === 'decline') closeDetails();
     return error;
   }
 
@@ -240,10 +252,12 @@ export function DriverApp({ serverReplay, panelOpen, onTogglePanel }: {
       {!notification && currentOutcome && <BuddeeOrderOutcome result={currentOutcome.status} onShift={sim.shiftPhase === 'active'}
         closeLabel={currentOutcome.fromNotification ? 'Вернуться' : undefined}
         onClose={() => setOutcome(null)} />}
-      {historicalOrder && <OrderDetailModal order={historicalOrder} onClose={closeDetails} replayActions={{
+      {historicalOrder && <BuddeeReplayOrderScreen order={historicalOrder} onClose={closeDetails}
+        number={numberedHistoricalFeed(replay?.feed ?? null, decisions).find(entry => entry.order.order_id === historicalOrder.order_id)?.number
+          ?? orderNumber(historicalOrder, 1)} actions={{
         decision: decisions[historicalOrder.order_id], pending: answering, error: answerError,
         onAccept: price => void answerOrder(historicalOrder, 'accept', price),
-        onHide: () => { void answerOrder(historicalOrder, 'decline').then(error => { if (!error) closeDetails(); }); },
+        onHide: () => void answerOrder(historicalOrder, 'decline'),
       }} />}
       {!notification && selectedOrder && !selectedRecommendation && <OrderDetailModal order={selectedOrder}
         onClose={closeDetails} actions={{

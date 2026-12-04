@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { orderedHistoricalFeed, type HistoricalOrder } from '../replay/replayFeed';
+import { nextRecommendation, numberedHistoricalFeed, orderAnnouncement, recommendationAnnouncement, type HistoricalOrder } from '../replay/replayFeed';
 import { replayStatusLabels, replayWsUrl, type BroadcastState, type OfferDecision } from '../replay/replayProtocol';
 import { getReplayToken, isReplayTokenValid, useReplayToken } from '../replay/replayToken';
 import type { useServerReplay } from '../replay/useServerReplay';
+import { appendReplayLog, clearReplayLog } from '../replay/replayLog';
+import { spokenOrderIds } from '../core/logger';
 import { parseVoiceCommand } from './commands';
 import { requestReplayAudio, type VoiceReply } from './replayAudio';
 import { prepareVoiceInput, VoiceSession, type ListeningStatus, type VoiceInput } from './voiceSession';
@@ -20,6 +22,9 @@ export interface ReplayVoice {
   toggle(): void;
 }
 
+/** No other recommendation is spoken for this long after one. */
+const recommendationPauseMs = 10_000;
+
 const noToken = 'Укажите сервисный токен в панели симуляции.';
 const errors: Record<string, string> = {
   unauthorized: 'Токен отклонён или адрес страницы не разрешён сервером.',
@@ -36,11 +41,10 @@ export function shiftStatusText(state: BroadcastState | null): string {
     : value ? replayStatusLabels[value] + '.' : 'Смена не начата.';
 }
 
-/** Finds the card the driver means by its number in the feed. */
+/** Finds the card by the number shown on it (the backend's feed number). */
 export function orderByNumber(replay: Pick<Replay, 'feed'>, number: number,
   decisions: Record<string, OfferDecision> = {}): HistoricalOrder | undefined {
-  const { recommended, others } = orderedHistoricalFeed(replay.feed, decisions);
-  return [...recommended, ...others][number - 1];
+  return numberedHistoricalFeed(replay.feed, decisions).find(entry => entry.number === number)?.order;
 }
 
 /**
@@ -57,6 +61,8 @@ export interface ReplayVoiceOptions {
   onAnswer: (order: HistoricalOrder, decision: 'accept' | 'decline', price?: number) => Promise<string | null>;
 }
 
+interface LogMeta { orderIds?: string[]; bid?: number; action?: 'announce' | 'recommend' | 'info' }
+
 type Pending =
   | { kind: 'end' }
   | { kind: 'accept'; order: HistoricalOrder; price?: number }
@@ -68,6 +74,7 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
   const [status, setStatus] = useState<ReplayVoiceStatus>('off');
   const [heard, setHeard] = useState('');
   const [error, setError] = useState('');
+  const [recheck, setRecheck] = useState(0);
   const session = useRef<VoiceSession | null>(null);
   const input = useRef<VoiceInput | null>(null);
   const pending = useRef<Pending | null>(null);
@@ -86,13 +93,51 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
   useEffect(() => stop, [stop]);
   // The shared run was replaced or the page left the server replay: drop the microphone.
   useEffect(() => { if (!replay) stop(); }, [replay, stop]);
+  // A new shared run starts a new log.csv.
+  const runId = replay?.state?.runId ?? null;
+  const announced = useRef(new Set<string>());
+  const lastRecommendAt = useRef(-Infinity);
+  useEffect(() => {
+    clearReplayLog();
+    announced.current = new Set();
+    lastRecommendAt.current = -Infinity;
+  }, [runId]);
 
-  async function announce(text: string) {
+  // A profitable order that appears in the feed is spoken and becomes the selected one.
+  const { feed } = replay ?? {};
+  const { decisions: answers } = options;
+  useEffect(() => {
+    if (status !== 'listening' || pending.current) return;
+    const order = nextRecommendation(feed ?? null, answers, announced.current);
+    if (!order) return;
+    const wait = lastRecommendAt.current + recommendationPauseMs - performance.now();
+    if (wait > 0) {
+      const timer = setTimeout(() => setRecheck(value => value + 1), wait);
+      return () => clearTimeout(timer);
+    }
+    announced.current.add(order.order_id);
+    lastRecommendAt.current = performance.now();
+    latest.current.onSelectOrder(order);
+    void announce(recommendationAnnouncement(order), { orderIds: [order.order_id], action: 'recommend' });
+    // `announce` only reads refs and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feed, answers, status, recheck]);
+
+  /** Writes a row of the contest log.csv; the phrase is stamped with the current feed time. */
+  function record(speaker: 'driver' | 'assistant', text: string, at: number, meta: LogMeta = {}) {
+    const sourceTs = latest.current.replay?.feed?.sourceTs;
+    const ids = meta.orderIds?.length ? meta.orderIds : [null];
+    for (const orderId of ids) {
+      appendReplayLog({ speaker, action: speaker === 'driver' ? 'command' : meta.action ?? 'info', text, at, sourceTs, orderId, bid: meta.bid });
+    }
+  }
+
+  async function announce(text: string, meta: LogMeta = {}) {
     const current = session.current;
     if (!current) return;
     setStatus('speaking');
     try {
-      await current.speak(text);
+      await current.speak(text, at => record('assistant', text, at, meta));
     } catch {
       setError('Не удалось озвучить ответ.');
     }
@@ -104,19 +149,39 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
     session.current?.setConfirmationOnly(value !== null);
   }
 
+  /** The order (and bid) a driver command is about, for the log's order_id and bid columns. */
+  function commandMeta(command: NonNullable<ReturnType<typeof parseVoiceCommand>>, waiting: Pending | null): LogMeta {
+    const { replay: current, selected, decisions } = latest.current;
+    const byNumber = (n: number) => current ? orderByNumber(current, n, decisions) : undefined;
+    const withOrder = (order?: HistoricalOrder, bid?: number): LogMeta =>
+      ({ orderIds: order ? [order.order_id] : undefined, bid });
+    switch (command.kind) {
+      case 'select': return withOrder(byNumber(command.value));
+      case 'first': case 'selectFirst': case 'takeFirst': return withOrder(byNumber(1));
+      case 'takeNumber': return withOrder(byNumber(command.value));
+      case 'take': case 'hide': return withOrder(selected);
+      case 'bid': return withOrder(selected, command.value);
+      case 'confirm': return waiting?.kind === 'accept' ? withOrder(waiting.order, waiting.price)
+        : waiting?.kind === 'hide' ? withOrder(waiting.order) : {};
+      default: return {};
+    }
+  }
+
   async function perform(action: Pending & { kind: 'accept' | 'hide' }) {
     const decision = action.kind === 'accept' ? 'accept' : 'decline';
     const error = await latest.current.onAnswer(action.order, decision, action.kind === 'accept' ? action.price : undefined);
     await announce(error ?? (action.kind === 'hide' ? 'Заказ скрыт.'
-      : action.price !== undefined ? `Ставка ${action.price} рублей отправлена.` : 'Заказ принят.'));
+      : action.price !== undefined ? `Ставка ${action.price} рублей отправлена.` : 'Заказ принят.'),
+    { orderIds: [action.order.order_id], bid: action.kind === 'accept' ? action.price : undefined });
   }
 
-  async function handleCommand(text: string): Promise<boolean> {
+  async function handleCommand(text: string, at: number): Promise<boolean> {
     const command = parseVoiceCommand(text);
     if (!command) return false;
     const { replay: current, onSelectOrder: select, selected, decisions } = latest.current;
     if (!current) return true;
     const waiting = pending.current;
+    record('driver', text, at, commandMeta(command, waiting));
     if (command.kind === 'cancel') {
       if (waiting) { setPending(null); await announce('Отменено.'); }
       return true;
@@ -153,34 +218,39 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
         const order = orderByNumber(current, number, decisions);
         if (!order) { await announce('Заказа с таким номером нет.'); return true; }
         select(order);
-        await announce(`Заказ ${number}.`);
+        await announce(orderAnnouncement(order), { orderIds: [order.order_id], action: 'announce' });
         return true;
       }
       case 'take':
+      case 'hide': {
+        // One word acts on the order that is open now, with no extra question.
+        const bare = !/\s/.test(text.trim());
+        if (!selected) {
+          if (!bare) await announce('Сначала выберите заказ.');
+          return true;
+        }
+        if (decisions[selected.order_id]) { await announce('На этот заказ уже есть ответ.'); return true; }
+        await perform({ kind: command.kind === 'take' ? 'accept' : 'hide', order: selected });
+        return true;
+      }
       case 'takeFirst':
       case 'takeNumber': {
         const order = command.kind === 'takeFirst' ? orderByNumber(current, 1, decisions)
-          : command.kind === 'takeNumber' ? orderByNumber(current, command.value, decisions) : selected;
-        if (command.kind !== 'take' && !order) { await announce('Заказа с таким номером нет.'); return true; }
+          : orderByNumber(current, command.value, decisions);
+        if (!order) { await announce('Заказа с таким номером нет.'); return true; }
         const target = await answerable(order);
         if (!target) return true;
-        if (command.kind !== 'take') select(target);
+        select(target);
         setPending({ kind: 'accept', order: target });
-        await announce(target.passenger_price != null ? `Принять за ${target.passenger_price} рублей?` : 'Принять заказ?');
+        await announce(`${orderAnnouncement(target)} ${target.passenger_price != null ? `Принять за ${target.passenger_price} рублей?` : 'Принять заказ?'}`,
+          { orderIds: [target.order_id], action: 'announce' });
         return true;
       }
       case 'bid': {
         const target = await answerable(selected);
         if (!target) return true;
         setPending({ kind: 'accept', order: target, price: command.value });
-        await announce(`Поставить ${command.value} рублей?`);
-        return true;
-      }
-      case 'hide': {
-        const target = await answerable(selected);
-        if (!target) return true;
-        setPending({ kind: 'hide', order: target });
-        await announce('Скрыть?');
+        await announce(`Поставить ${command.value} рублей?`, { orderIds: [target.order_id], bid: command.value });
         return true;
       }
       default:
@@ -189,8 +259,15 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
   }
 
   async function handleReply(reply: VoiceReply) {
-    if (await handleCommand(reply.transcript)) return;
-    if (reply.speak && reply.text) await announce(reply.text);
+    if (await handleCommand(reply.transcript, reply.endedAt ?? performance.now())) return;
+    record('driver', reply.transcript, reply.endedAt ?? performance.now());
+    if (reply.speak && reply.text) {
+      const { replay: current, decisions } = latest.current;
+      const orderIds = current ? [...new Set(spokenOrderIds(reply.text)
+        .map(number => orderByNumber(current, number, decisions)?.order_id)
+        .filter((id): id is string => typeof id === 'string'))] : [];
+      await announce(reply.text, { orderIds });
+    }
   }
 
   function upload(body: Uint8Array): Promise<VoiceReply> {
@@ -219,7 +296,7 @@ export function useReplayVoice(options: ReplayVoiceOptions): ReplayVoice {
     void voice.start(microphone, {
       status: value => { if (session.current === voice) setStatus(value); },
       partial: setHeard,
-      command: text => { void handleCommand(text); },
+      command: text => { void handleCommand(text, performance.now()); },
       reply: handleReply,
       requestError: reason => {
         setError(reason ? errors[reason] ?? 'Не удалось выполнить голосовую команду.' : 'Речь не распознана.');

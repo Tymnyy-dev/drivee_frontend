@@ -2,11 +2,15 @@
   --buddee-green: #a3ed25;
   --buddee-muted: #adb4c2;
   --buddee-card: #464b55;
+  /* One set of screen insets for every Buddee screen, so headings do not jump between screens. */
+  --buddee-pad-top: max(16px, calc(clamp(32px, 7.6dvh, 64px) - var(--driver-safe-top, 0px)));
+  --buddee-pad-x: clamp(16px, 6.15cqw, 24px);
+  --buddee-pad-bottom: max(16px, calc(clamp(24px, 6.64dvh, 56px) - var(--driver-safe-bottom, 0px)));
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 24px 24px 16px;
+  padding: var(--buddee-pad-top) var(--buddee-pad-x) var(--buddee-pad-bottom);
   background: #1e1e1e;
   color: #fff;
   font-family: Inter, sans-serif;
@@ -25,6 +29,7 @@
 .buddee-body { flex: 1; min-height: 0; overflow: auto; }
 .buddee-body h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.35; }
 .buddee-body > section + section { margin-top: 12px; }
+.buddee-body > p + p, .buddee-body > p + button { margin-top: 8px; }
 .buddee-icon, .buddee-primary, .buddee-secondary, .buddee-link, .buddee-queue-order {
   border: 0;
   color: inherit;
@@ -45,7 +50,7 @@
 .buddee-secondary { background: var(--buddee-card); }
 .buddee-screen button:disabled { opacity: .55; cursor: default; }
 .buddee-link { min-height: 44px; background: none; color: var(--buddee-muted); }
-.buddee-footer { flex: none; display: grid; padding-top: 8px; }
+.buddee-footer { flex: none; display: grid; gap: 8px; padding-top: 8px; }
 .buddee-footer p { color: #fda9ad; margin: 0; }
 .buddee-intro { background: var(--driver-bg); }
 .buddee-intro-toolbar { align-items: center; }
@@ -76,7 +81,6 @@
 .buddee-guide-preview { display: grid; place-items: center; height: 120px; border: 3px solid #202329; border-radius: 14px; background: var(--buddee-card); color: var(--buddee-green); }
 .buddee-entry {
   background: #373c45;
-  padding: clamp(24px, 7.5dvh, 64px) clamp(16px, 6.15vw, 24px) clamp(16px, 6.5dvh, 56px);
   overflow-y: auto;
 }
 .buddee-entry .buddee-toolbar { margin-bottom: clamp(20px, 4dvh, 38px); }
@@ -112,7 +116,7 @@
 .buddee-entry-links .buddee-link { padding-inline: 0; text-align: left; }
 .buddee-entry .buddee-primary, .buddee-intro-actions .buddee-primary,
 .buddee-onboarding .buddee-intro-actions .buddee-secondary { min-height: 64px; border-radius: 32px; font-size: 18px; }
-.buddee-onboarding { padding: clamp(24px, 7.5dvh, 64px) clamp(16px, 6.15vw, 24px) 16px; }
+.buddee-onboarding { padding-bottom: 16px; }
 .buddee-onboarding .buddee-onboarding-body { gap: 16px; }
 .buddee-onboarding .buddee-onboarding-body h1 { font-size: clamp(24px, 8vw, 32px); }
 .buddee-onboarding .buddee-intro-card {
@@ -162,9 +166,6 @@
   --buddee-listening-muted: #abb1bb;
   min-height: 0;
   height: 100%;
-  padding: max(16px, calc(clamp(28px, 7.6dvh, 64px) - var(--driver-safe-top, 0px)))
-    clamp(16px, 6.15cqw, 24px)
-    max(16px, calc(clamp(24px, 6.64dvh, 56px) - var(--driver-safe-bottom, 0px)));
   background: #373c45;
   color: #faffff;
 }
@@ -221,7 +222,6 @@
 .buddee-shift-summary {
   --buddee-green: #96ea27;
   background: #373c45;
-  padding: clamp(24px, 7.5dvh, 64px) clamp(16px, 6.15vw, 24px) clamp(16px, 6.64dvh, 56px);
   overflow: auto;
 }
 .buddee-summary-body { margin-top: 20px; flex: 1 0 auto; overflow-wrap: anywhere; }
@@ -379,31 +379,28 @@
 .buddee-countdown progress { width: 100%; height: 6px; accent-color: var(--buddee-green); }
 .feed-row.feed-row-buddee { padding-block: 14px; border: 1px solid #a3ed25; border-radius: 16px; }
 .buddee-orders-feed {
-  padding: max(16px, calc(clamp(32px, 7.6dvh, 64px) - var(--driver-safe-top, 0px)))
-    clamp(16px, 6.15cqw, 24px)
-    max(16px, calc(clamp(24px, 6.64dvh, 56px) - var(--driver-safe-bottom, 0px)));
   background: var(--driver-bg);
 }
 .buddee-orders-feed h1 { margin: 0 0 14px; font-size: 24px; line-height: 28px; font-weight: 600; }
-.buddee-orders-feed .buddee-body section + section { margin-top: 10px; }
+.buddee-orders-feed .buddee-body section + section { margin-top: 12px; }
 .buddee-orders-feed .buddee-body section h2 { margin: 0 0 8px; font-size: 18px; line-height: 22px; font-weight: 500; }
 .buddee-orders-recommended h2 { color: var(--buddee-green); }
 .buddee-orders-feed time { display: block; margin-bottom: 8px; color: var(--buddee-muted); font-size: 12px; }
-.buddee-orders-feed .buddee-queue-order {
+.buddee-orders-feed .buddee-queue-order, .buddee-replay-order .buddee-queue-order {
   grid-template-columns: 20px minmax(0, 1fr) auto;
   gap: 6px 12px;
   min-height: 80px;
-  margin-bottom: 8px;
-  padding: 10px 12px 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
   background: var(--buddee-card);
 }
-.buddee-orders-feed .buddee-order-number { padding: 0; background: none; color: inherit; text-align: center; }
-.buddee-orders-feed .buddee-queue-order.highlighted { min-height: 82px; }
-.buddee-orders-feed .buddee-queue-order strong { align-self: start; justify-self: end; font-size: 18px; font-weight: 500; white-space: nowrap; }
-.buddee-orders-feed .buddee-route-compact { min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
-.buddee-orders-feed .buddee-route-compact span::before { content: none; }
-.buddee-orders-feed .buddee-queue-order small { font-size: 12px; }
-.buddee-orders-feed .buddee-order-hint { grid-column: auto; text-align: right; overflow-wrap: anywhere; }
+.buddee-orders-feed .buddee-order-number, .buddee-replay-order .buddee-order-number { padding: 0; background: none; color: inherit; text-align: center; }
+.buddee-orders-feed .buddee-queue-order.highlighted, .buddee-replay-order .buddee-queue-order.highlighted { min-height: 82px; }
+.buddee-orders-feed .buddee-queue-order strong, .buddee-replay-order .buddee-queue-order strong { align-self: start; justify-self: end; font-size: 18px; font-weight: 500; white-space: nowrap; }
+.buddee-orders-feed .buddee-route-compact, .buddee-replay-order .buddee-route-compact { min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
+.buddee-orders-feed .buddee-route-compact span::before, .buddee-replay-order .buddee-route-compact span::before { content: none; }
+.buddee-orders-feed .buddee-queue-order small, .buddee-replay-order .buddee-queue-order small { font-size: 12px; }
+.buddee-orders-feed .buddee-order-hint, .buddee-replay-order .buddee-order-hint { grid-column: auto; text-align: right; overflow-wrap: anywhere; }
 .buddee-orders-feed .highlighted .buddee-order-hint { color: var(--buddee-green); }
 .buddee-orders-feed:has(.buddee-orders-status):not(.buddee-orders-search) {
   padding-bottom: max(24px, calc(clamp(32px, 10dvh, 84px) - var(--driver-safe-bottom, 0px)));
@@ -592,3 +589,11 @@
     border-bottom-right-radius: 36px;
   }
 }
+
+/* Server-replay order screen: the feed card on top, then the estimate and answers. */
+.buddee-replay-order .buddee-replay-card { cursor: default; }
+.buddee-replay-order .buddee-order-hint { color: var(--buddee-muted); text-align: right; }
+.buddee-replay-order .buddee-replay-card.highlighted .buddee-order-hint { color: var(--buddee-green); }
+.buddee-replay-metrics .buddee-order-metrics { margin-top: 0; padding-top: 0; border-top: 0; grid-template-columns: 1fr; gap: 14px; }
+.buddee-replay-metrics .buddee-order-metrics span { margin-top: 4px; font-size: 18px; }
+.buddee-replay-hint { color: var(--buddee-muted); text-align: center; font-size: 14px; }

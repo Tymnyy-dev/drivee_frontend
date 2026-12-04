@@ -187,3 +187,21 @@ it('drops hidden orders from the feed and renumbering follows, accepted ones sho
   expect(markup).toContain('Ставка 420 ₽');
   expect(markup).toContain('Заказ #c');
 });
+
+it('shows the backend feed numbers on cards and finds cards by them', () => {
+  const card = (order_id: string, profitability: number | null, feedNumber: number | null) =>
+    ({ ...order, order_id, profitability, feedNumber });
+  const numbered = { ...feed, orders: [card('a', 10, 7), card('b', 90, 3), card('c', null, null)] };
+  const markup = renderToStaticMarkup(
+    <SimulatorProvider>
+      <BuddeeOrdersScreen orders={[]} historicalFeed={numbered} serverReplay demo={false} hasFeedSnapshot onShift={false}
+        recommendedIds={new Set()} onSelectOrder={vi.fn()} onBack={vi.fn()} onOrders={vi.fn()} />
+    </SimulatorProvider>,
+  );
+  expect(markup).toMatch(/Заказ #b.*>3<.*Заказ #a.*>7<.*Заказ #c.*>3</);
+  return import('../replayVoice/useReplayVoice').then(({ orderByNumber }) => {
+    expect(orderByNumber({ feed: numbered }, 7)?.order_id).toBe('a');
+    expect(orderByNumber({ feed: numbered }, 3)?.order_id).toBe('b');
+    expect(orderByNumber({ feed: numbered }, 1)).toBeUndefined();
+  });
+});

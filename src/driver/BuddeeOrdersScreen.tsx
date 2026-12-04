@@ -1,7 +1,7 @@
 import { Minus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { formatDistanceMeters } from '../core/time';
-import { orderedHistoricalFeed, profitabilityLabel, type FeedOrder, type HistoricalFeed } from '../replay/replayFeed';
+import { orderedHistoricalFeed, orderNumber, profitabilityLabel, type FeedOrder, type HistoricalFeed } from '../replay/replayFeed';
 import type { OrderSnapshot } from '../types/ws';
 import type { OfferDecision } from '../replay/replayProtocol';
 import { BuddeeDirectionScreen } from './BuddeeDirectionScreen';
@@ -52,7 +52,7 @@ export function BuddeeOrdersScreen({
     const price = highlighted ? order.recommended_price ?? order.passenger_price : order.passenger_price;
     return <button key={order.order_id} type="button" className={`buddee-queue-order${highlighted ? ' highlighted' : ''}`}
       aria-label={`Заказ #${order.order_id}`} onClick={() => onSelectOrder(order)}>
-      <span className="buddee-order-number" aria-hidden="true">{offset + index + 1}</span>
+      <span className="buddee-order-number" aria-hidden="true">{serverReplay ? orderNumber(order, offset + index + 1) : offset + index + 1}</span>
       <span className="buddee-route-compact">
         <span>Зона {order.from_zone ?? '—'}</span>
         <span>Зона {order.to_zone ?? '—'}</span>

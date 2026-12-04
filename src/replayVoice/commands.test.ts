@@ -18,6 +18,15 @@ describe('replay voice commands', () => {
     expect(parseVoiceCommand('отмена')).toEqual({ kind: 'cancel' });
   });
 
+  it('takes and hides the open order with a single word', () => {
+    expect(parseVoiceCommand('Принять')).toEqual({ kind: 'take' });
+    expect(parseVoiceCommand('прими')).toEqual({ kind: 'take' });
+    expect(parseVoiceCommand('скрыть')).toEqual({ kind: 'hide' });
+    expect(parseVoiceCommand('скрой')).toEqual({ kind: 'hide' });
+    const grammar = JSON.parse(commandGrammar) as string[];
+    expect(grammar).toEqual(expect.arrayContaining(['принять', 'скрыть', 'прими', 'скрой']));
+  });
+
   it('rejects incomplete or unknown input', () => {
     expect(parseVoiceCommand('выбери заказ')).toBeUndefined();
     expect(parseVoiceCommand('выбери заказ [unk]')).toBeUndefined();

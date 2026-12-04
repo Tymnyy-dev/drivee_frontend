@@ -28,6 +28,8 @@ export interface VoiceInput {
 }
 
 const sampleRate = audioSampleRate;
+/** Fastest Piper rate (see piperSpeechRates): the assistant's replies stay short. */
+const speechRate = 1.5;
 /** Silence after speech that ends a request. */
 const silenceTail = 0.6;
 /** The backend rejects recordings longer than 15 s. */
@@ -280,10 +282,11 @@ export class VoiceSession {
       const start = Math.max(0, request.wakeEnd - Math.round(wakeMargin * sampleRate));
       const end = Math.min(request.length, request.speechEnd! + sampleRate / 4);
       const { body } = await encodeRecording(request.samples.slice(start, end));
+      const endedAt = performance.now();
       const reply = await this.upload(body);
       if (generation !== this.generation) return;
       const text = stripWakeWord(reply.transcript);
-      if (text) await this.listener?.reply({ ...reply, transcript: text });
+      if (text) await this.listener?.reply({ ...reply, transcript: text, endedAt });
       else this.listener?.requestError();
     } catch (error) {
       if (generation !== this.generation) return;
@@ -298,7 +301,7 @@ export class VoiceSession {
   }
 
   /** Speaks a reply; the recognizer is paused meanwhile so the assistant does not hear itself. */
-  async speak(text: string) {
+  async speak(text: string, onStart?: (at: number) => void) {
     const generation = this.generation;
     this.preparePiper();
     this.muted = true;
@@ -308,7 +311,7 @@ export class VoiceSession {
     try {
       await this.piperReady;
       if (generation !== this.generation) return;
-      await this.piper!.speak(text, { waitForEnd: true });
+      await this.piper!.speak(text, { waitForEnd: true, rate: speechRate, onOutputStart: onStart });
       await new Promise(resolve => setTimeout(resolve, 250));
     } finally {
       if (generation === this.generation) {

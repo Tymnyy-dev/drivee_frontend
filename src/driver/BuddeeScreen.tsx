@@ -4,6 +4,7 @@ import { getMockFilterReason } from '../assistant/mockAssistant';
 import { formatVirtualTs } from '../core/time';
 import { useSimulator } from '../simulation/SimulatorProvider';
 import { canStartReplay } from '../replay/replayClient';
+import { exportReplayLog, useReplayLogCount } from '../replay/replayLog';
 import { replayStatusLabels } from '../replay/replayProtocol';
 import type { useServerReplay } from '../replay/useServerReplay';
 import type { ReplayVoice } from '../replayVoice/useReplayVoice';
@@ -70,6 +71,15 @@ export function getRecommendedIds(sim: ReturnType<typeof useSimulator>) {
   return new Set(sim.feedOrders
     .filter(order => Object.hasOwn(sim.recommendations, order.order_id) && !getMockFilterReason(order, sim.filters))
     .map(order => order.order_id));
+}
+
+/** Downloads the voice dialogue of the server replay as the contest log.csv. */
+function ReplayLogDownload() {
+  const count = useReplayLogCount();
+  if (!count) return null;
+  return <button type="button" className="buddee-secondary" onClick={() => exportReplayLog()}>
+    Скачать log.csv ({count})
+  </button>;
 }
 
 export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, replayVoice = null, hasOrders }: {
@@ -232,7 +242,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, rep
         <p role="status">{replay
           ? prepared ? replayStatusLabels[replay.state?.status ?? 'waiting'] : 'Подготовьте смену в панели симулятора.'
           : sim.isLoading ? 'Загружаем смену…' : startReady ? 'Всё готово к запуску' : 'Выберите датасет в панели симулятора.'}</p>
-        {replay ? <p>{replayVoiceText}</p>
+        {replay ? <><p>{replayVoiceText}</p><ReplayLogDownload /></>
           : <p className="buddee-entry-forecast">Прогноз спроса недоступен</p>}
         {replay?.error && <p role="alert">{replay.error}</p>}
       </div>}
@@ -289,6 +299,7 @@ export function BuddeeScreen({ history, onBack, onSetup, onOpenFeed, replay, rep
           {replay.connection === 'connected' && !replay.state?.prepared && <p>Подготовьте смену в панели симулятора.</p>}
           {replay.error && <p role="alert">{replay.error}</p>}
           <p>{replayVoiceText}</p>
+          <ReplayLogDownload />
           {replay.connection === 'connected' && (replay.state?.status === 'running' || replay.state?.status === 'paused') &&
             <button type="button" className="buddee-secondary buddee-end-trigger" disabled={replay.starting}
               onClick={() => setConfirmReplayEnd(true)}>Закрыть смену</button>}
